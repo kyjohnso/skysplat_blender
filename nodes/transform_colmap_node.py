@@ -6,9 +6,11 @@ frame. The transform comes from a referenced object (drag an empty around
 to align, same muscle memory as the sidebar's COLMAP_Root workflow) or,
 with no object set, from explicit loc/rot/scale fields on the node.
 
-The object's matrix is composed with the shared COLMAP->Blender convention
-(services/coords.py), so with an identity transform this produces exactly
-what the sidebar's "Export Transformed Model" writes for an unmoved root.
+The object's world matrix is baked as-is (WYSIWYG with the viewport
+preview). Unlike the sidebar's "Export Transformed Model", no camera axis
+flip is composed in — that flip is camera-local and only the sidebar's
+splat importer undoes it on load; raw-coordinate viewers (BlendSplat)
+would show it as a baked-in 180° rotation.
 """
 from __future__ import annotations
 
@@ -87,7 +89,6 @@ if HAS_BPY:
 
         def run(self, context):
             from ..services.colmap import read_model, write_model
-            from ..services.coords import export_world_transform
             from ..services.transform import apply_transform
 
             model_lineage = self.get_upstream_lineage("Model")
@@ -97,7 +98,16 @@ if HAS_BPY:
             if not model_dir or not Path(model_dir).exists():
                 raise RuntimeError(f"Upstream model_dir missing or doesn't exist: {model_dir}")
 
-            world_xform = export_world_transform(self._world_matrix())
+            # WYSIWYG: bake exactly the empty's world matrix. The viewport
+            # preview shows raw model points under that empty, so the baked
+            # frame is literally what the user aligned — and the trained
+            # splat comes back in Blender world coords, displayable raw
+            # (e.g. BlendSplat) with no compensating rotation. The camera
+            # axis flip (coords.COLMAP_CAM_TO_BLENDER_CAM) is camera-LOCAL
+            # and belongs only in per-camera matrices, never in this world
+            # transform; the sidebar's export composes it because the
+            # sidebar's splat importer applies the inverse flip on load.
+            world_xform = self._world_matrix()
 
             model = read_model(Path(model_dir))
             transformed = apply_transform(model, world_xform)
