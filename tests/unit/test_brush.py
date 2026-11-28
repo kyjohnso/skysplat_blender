@@ -54,6 +54,26 @@ class TestPrepareDataset:
         assert len(copied) == 3
         assert not (out / "images" / "notes.txt").exists()
 
+    def test_force_copy_keeps_per_camera_subfolders(self, tmp_path):
+        """Windows path (copy, no symlink): merged multi-video frames live in
+        per-video subfolders that the model's image names reference."""
+        sparse = tmp_path / "in_sparse"
+        images = tmp_path / "in_images"
+        out = tmp_path / "out"
+        _write_sparse_model(sparse)
+        _write_images(images / "vid_a", count=2)
+        _write_images(images / "vid_b", count=3)
+
+        prepare_dataset(sparse, images, out, force_copy=True)
+
+        copied = sorted(p.relative_to(out / "images").as_posix()
+                        for p in (out / "images").rglob("*") if p.is_file())
+        assert copied == [
+            "vid_a/frame_000.png", "vid_a/frame_001.png",
+            "vid_b/frame_000.png", "vid_b/frame_001.png", "vid_b/frame_002.png",
+        ]
+        assert not (out / "images").is_symlink()
+
     def test_falls_back_to_txt_files_for_sparse(self, tmp_path):
         sparse = tmp_path / "in_sparse"
         sparse.mkdir(parents=True)

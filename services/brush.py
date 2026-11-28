@@ -85,10 +85,16 @@ def _link_or_copy_images(src: Path, dst: Path, *, force_copy: bool):
         except OSError:
             pass  # fall through to copy
 
+    # Recursive: merged multi-video / per-image runs keep frames in
+    # per-camera subfolders, and the model's image names carry that
+    # subfolder ("vid_a/frame_0001.png"), so the layout must survive.
     dst.mkdir(parents=True, exist_ok=True)
-    for entry in src.iterdir():
-        if entry.is_file() and entry.suffix.lower() in _IMAGE_EXTENSIONS:
-            shutil.copy2(entry, dst / entry.name)
+    for dirpath, _dirnames, filenames in os.walk(src, followlinks=True):
+        rel = Path(dirpath).relative_to(src)
+        for fname in sorted(filenames):
+            if Path(fname).suffix.lower() in _IMAGE_EXTENSIONS:
+                (dst / rel).mkdir(parents=True, exist_ok=True)
+                shutil.copy2(Path(dirpath) / fname, dst / rel / fname)
 
 
 from dataclasses import dataclass, field
