@@ -123,3 +123,58 @@ class TestApplyTransformRotation:
             f"  Original P_cam: {P_cam_original}\n"
             f"  New P_cam:      {P_cam_new}"
         )
+
+
+class TestApplyTransformScale:
+    """A scaled alignment empty must move cameras WITH the points: camera
+    centers land at mat4 @ center, and every point keeps its direction in
+    the camera frame with its depth multiplied by the scale."""
+
+    def _model(self):
+        from mathutils import Euler
+        from utils.read_write_model import rotmat2qvec
+        R = np.array(Euler((0.3, 0.2, 0.1)).to_matrix())
+        center = np.array([1.0, 2.0, 3.0])
+        point = np.array([1.5, -0.5, 0.7])
+        images = {
+            10: Image(id=10, qvec=rotmat2qvec(R), tvec=-R @ center, camera_id=1,
+                      name="frame_001.png", xys=np.zeros((0, 2)),
+                      point3D_ids=np.zeros(0, dtype=int)),
+        }
+        points = {
+            100: Point3D(id=100, xyz=point, rgb=np.array([0, 0, 0]), error=0.0,
+                         image_ids=np.array([10]), point2D_idxs=np.array([0])),
+        }
+        return ColmapModel(cameras={}, images=images, points3D=points), R, center, point
+
+    def test_scaled_transform_keeps_cameras_consistent_with_points(self):
+        from mathutils import Euler
+        from utils.read_write_model import qvec2rotmat
+        model, R, center, point = self._model()
+        scale = 3.0
+        xform = Matrix.LocRotScale((5.0, -1.0, 2.0), Euler((0.5, -0.4, 1.0)), (scale,) * 3)
+
+        out = apply_transform(model, xform)
+
+        R_new = qvec2rotmat(out.images[10].qvec)
+        t_new = out.images[10].tvec
+        assert np.allclose(R_new @ R_new.T, np.eye(3), atol=1e-6)
+
+        center_new = -R_new.T @ t_new
+        assert np.allclose(center_new, np.array(xform @ Vector(center)), atol=1e-5)
+
+        p_cam_before = R @ point - R @ center
+        p_cam_after = R_new @ out.points3D[100].xyz + t_new
+        assert np.allclose(p_cam_after, scale * p_cam_before, atol=1e-5)
+
+    def test_non_uniform_scale_is_rejected(self):
+        import pytest
+        model, *_ = self._model()
+        with pytest.raises(ValueError, match="uniform scale"):
+            apply_transform(model, Matrix.Diagonal((1.0, 2.0, 1.0, 1.0)))
+
+    def test_mirror_is_rejected(self):
+        import pytest
+        model, *_ = self._model()
+        with pytest.raises(ValueError, match="mirrored"):
+            apply_transform(model, Matrix.Diagonal((-1.0, 1.0, 1.0, 1.0)))
