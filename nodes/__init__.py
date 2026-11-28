@@ -11,7 +11,8 @@ except ImportError:
 
 from . import (
     tree, sockets, base, add_menu,
-    video_node, frames_folder_node, frame_extract_node, merge_frames_node,
+    video_node, frames_folder_node, frame_extract_node, per_image_cameras_node,
+    merge_frames_node,
     colmap_node, load_colmap_node, transform_colmap_node, export_colmap_node,
     colmap_cameras_node,
     brush_dataset_node, brush_train_node, splat_output_node,
@@ -20,7 +21,8 @@ from . import (
 
 _modules = (
     tree, sockets, base, add_menu,
-    video_node, frames_folder_node, frame_extract_node, merge_frames_node,
+    video_node, frames_folder_node, frame_extract_node, per_image_cameras_node,
+    merge_frames_node,
     colmap_node, load_colmap_node, transform_colmap_node, export_colmap_node,
     colmap_cameras_node,
     brush_dataset_node, brush_train_node, splat_output_node,

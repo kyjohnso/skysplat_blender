@@ -53,14 +53,7 @@ def merge_frame_dirs(sources, merged_root: Path, *, force_copy: bool = False) ->
     merged_root is wiped first so re-runs don't accumulate stale entries.
     Returns {subdir_name: original_source_id}.
     """
-    merged_root = Path(merged_root)
-    if merged_root.exists():
-        for entry in merged_root.iterdir():
-            if entry.is_symlink() or entry.is_file():
-                entry.unlink()
-            else:
-                shutil.rmtree(entry)
-    merged_root.mkdir(parents=True, exist_ok=True)
+    merged_root = _reset_dir(Path(merged_root))
 
     mapping: dict[str, str] = {}
     used: set[str] = set()
@@ -71,29 +64,93 @@ def merge_frame_dirs(sources, merged_root: Path, *, force_copy: bool = False) ->
             raise FileNotFoundError(f"Frames directory does not exist: {src}")
 
         name = _safe_subdir_name(source_id)
-        base, i = name, 1
-        while name in used:
-            i += 1
-            name = f"{base}_{i}"
-        used.add(name)
 
-        dst = merged_root / name
-        dst.mkdir(parents=True, exist_ok=True)
-        for f in discover_frames(src):
-            target = dst / f.name
-            placed = False
-            if not force_copy:
-                try:
-                    os.link(f, target)  # hardlink: no extra disk, no symlink to resolve
-                    placed = True
-                except OSError:
-                    placed = False      # cross-filesystem etc. -> copy
-            if not placed:
-                shutil.copy2(f, target)
+        # A source that is itself split into per-camera subfolders (e.g. a
+        # Per-Image Cameras node) is flattened one level: each of its
+        # subfolders becomes its own top-level subfolder here, since COLMAP's
+        # --single_camera_per_folder only looks one level deep. Loose images
+        # at the source root (if any) keep the plain source name.
+        groups = []
+        if discover_frames(src):
+            groups.append((name, src))
+        for sub in _image_subdirs(src):
+            groups.append((f"{name}__{_safe_subdir_name(sub.name)}", sub))
 
-        mapping[name] = str(source_id)
+        for group_name, group_src in groups:
+            group_name = _unique_name(group_name, used)
+            dst = merged_root / group_name
+            dst.mkdir(parents=True, exist_ok=True)
+            for f in discover_frames(group_src):
+                _place_file(f, dst / f.name, force_copy=force_copy)
+            mapping[group_name] = str(source_id)
 
     return mapping
+
+
+def split_frame_dir(src: Path, out_root: Path, *, force_copy: bool = False) -> dict:
+    """Stage every image of a flat frames folder into its own subfolder.
+
+    out_root/<image_stem>/<image> for each image, hardlinked like
+    merge_frame_dirs (see there for why not symlinks). With COLMAP's
+    --single_camera_per_folder this gives each image its own camera, so a
+    folder of stills from mixed phones/zooms/orientations solves per-image
+    intrinsics (seeded from EXIF focal length where present) instead of
+    failing on one shared camera.
+
+    out_root is wiped first. Returns {subdir_name: image_filename}.
+    """
+    src = Path(src)
+    images = discover_frames(src)
+    out_root = _reset_dir(Path(out_root))
+
+    mapping: dict[str, str] = {}
+    used: set[str] = set()
+    for f in images:
+        name = _unique_name(_safe_subdir_name(f.stem), used)
+        dst = out_root / name
+        dst.mkdir()
+        _place_file(f, dst / f.name, force_copy=force_copy)
+        mapping[name] = f.name
+    return mapping
+
+
+def _image_subdirs(d: Path) -> list[Path]:
+    """Real subfolders of d that directly contain images, sorted."""
+    return [
+        sub for sub in sorted(Path(d).iterdir())
+        if sub.is_dir() and not sub.is_symlink() and discover_frames(sub)
+    ]
+
+
+def _unique_name(name: str, used: set) -> str:
+    base, i = name, 1
+    while name in used:
+        i += 1
+        name = f"{base}_{i}"
+    used.add(name)
+    return name
+
+
+def _reset_dir(root: Path) -> Path:
+    """Empty root (so re-runs don't accumulate stale entries) and create it."""
+    if root.exists():
+        for entry in root.iterdir():
+            if entry.is_symlink() or entry.is_file():
+                entry.unlink()
+            else:
+                shutil.rmtree(entry)
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _place_file(f: Path, target: Path, *, force_copy: bool) -> None:
+    if not force_copy:
+        try:
+            os.link(f, target)  # hardlink: no extra disk, no symlink to resolve
+            return
+        except OSError:
+            pass                # cross-filesystem etc. -> copy
+    shutil.copy2(f, target)
 
 
 try:

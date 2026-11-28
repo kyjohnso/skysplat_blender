@@ -47,7 +47,7 @@ if HAS_BPY:
         def draw_buttons(self, context, layout):
             self.draw_status(layout)
             connected = sum(1 for s in self.inputs if s.is_linked)
-            layout.label(text=f"{connected} video(s) connected")
+            layout.label(text=f"{connected} source(s) connected")
             self.draw_run_row(layout)
 
         def params_dict(self) -> dict:
@@ -85,7 +85,7 @@ if HAS_BPY:
 
             merged_root = self.get_workspace_dir() / "merged"
             mapping = merge_frame_dirs(sources, merged_root)
-            total = sum(len(discover_frames(src)) for _, src in sources)
+            total = sum(len(discover_frames(merged_root / d)) for d in mapping)
 
             output = {
                 "Frames": {

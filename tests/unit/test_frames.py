@@ -1,7 +1,7 @@
 """Tests for services/frames.py — frame folder discovery."""
 from pathlib import Path
 
-from services.frames import discover_frames, merge_frame_dirs
+from services.frames import discover_frames, merge_frame_dirs, split_frame_dir
 
 
 class TestDiscoverFrames:
@@ -84,3 +84,61 @@ class TestMergeFrameDirs:
         import pytest
         with pytest.raises(FileNotFoundError):
             merge_frame_dirs([("x", tmp_path / "nope")], tmp_path / "merged")
+
+
+class TestSplitFrameDir:
+    def _make_photos(self, tmp_path, names):
+        d = tmp_path / "photos"
+        d.mkdir()
+        for n in names:
+            (d / n).write_bytes(b"x")
+        return d
+
+    def test_one_subfolder_per_image(self, tmp_path):
+        src = self._make_photos(tmp_path, ["IMG_001.jpg", "IMG_002.JPG", "pano.png"])
+        out = tmp_path / "split"
+        mapping = split_frame_dir(src, out)
+
+        assert mapping == {"IMG_001": "IMG_001.jpg", "IMG_002": "IMG_002.JPG", "pano": "pano.png"}
+        for sub, fname in mapping.items():
+            d = out / sub
+            assert d.is_dir() and not d.is_symlink()
+            imgs = discover_frames(d)
+            assert [p.name for p in imgs] == [fname]
+            assert not imgs[0].is_symlink()
+
+    def test_uniquifies_same_stem(self, tmp_path):
+        src = self._make_photos(tmp_path, ["a.jpg", "a.png"])
+        mapping = split_frame_dir(src, tmp_path / "split")
+        assert len(mapping) == 2
+        assert set(mapping.values()) == {"a.jpg", "a.png"}
+
+    def test_wipes_root_on_rerun(self, tmp_path):
+        src = self._make_photos(tmp_path, ["a.jpg", "b.jpg"])
+        out = tmp_path / "split"
+        split_frame_dir(src, out)
+        (src / "b.jpg").unlink()
+        mapping = split_frame_dir(src, out)
+        assert {d.name for d in out.iterdir()} == set(mapping) == {"a"}
+
+    def test_feeds_merge_as_one_camera_folder_per_image(self, tmp_path):
+        """Per-Image Cameras output into Merge Frames alongside a video: the
+        nested per-image folders are flattened to one level so COLMAP's
+        --single_camera_per_folder sees one folder per photo + one per video."""
+        photos = self._make_photos(tmp_path, ["p1.jpg", "p2.jpg"])
+        split = tmp_path / "split"
+        split_frame_dir(photos, split)
+        video = tmp_path / "vid_a"
+        video.mkdir()
+        for i in range(3):
+            (video / f"frame_{i:03d}.png").write_bytes(b"")
+
+        merged = tmp_path / "merged"
+        mapping = merge_frame_dirs([("vid_a", video), ("photos", split)], merged)
+
+        assert mapping == {"vid_a": "vid_a", "photos__p1": "photos", "photos__p2": "photos"}
+        assert len(discover_frames(merged / "vid_a")) == 3
+        assert [p.name for p in discover_frames(merged / "photos__p1")] == ["p1.jpg"]
+        # strictly one level deep: no nested dirs anywhere under merged
+        for sub in merged.iterdir():
+            assert not any(p.is_dir() for p in sub.iterdir())
