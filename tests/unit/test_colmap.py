@@ -203,3 +203,29 @@ class TestMergeModels:
             )
         cmd = popen_mock.call_args.args[0]
         assert cmd[0] == "/custom/path/colmap"
+
+
+class TestColmapEnv:
+    """Windows needs QT_PLUGIN_PATH pointed at COLMAP's folder (#41)."""
+
+    def test_none_off_windows(self, tmp_path):
+        from services import colmap
+        exe = tmp_path / "colmap"
+        exe.write_bytes(b"")
+        with patch("services.colmap.platform.system", return_value="Darwin"):
+            assert colmap._colmap_env(str(exe)) is None
+
+    def test_sets_qt_plugin_path_on_windows(self, tmp_path):
+        import os
+        from services import colmap
+        exe = tmp_path / "colmap.exe"
+        exe.write_bytes(b"")
+        with patch("services.colmap.platform.system", return_value="Windows"):
+            env = colmap._colmap_env(f'"{exe}"')
+        assert env["QT_PLUGIN_PATH"] == str(tmp_path)
+        assert env["PATH"].split(os.pathsep)[0] == str(tmp_path)
+
+    def test_none_when_executable_is_not_a_file(self):
+        from services import colmap
+        with patch("services.colmap.platform.system", return_value="Windows"):
+            assert colmap._colmap_env("colmap") is None

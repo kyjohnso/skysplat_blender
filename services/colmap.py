@@ -8,6 +8,8 @@ from __future__ import annotations
 import logging
 import re
 import shutil
+import os
+import platform
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -163,6 +165,7 @@ def get_colmap_version_and_options(colmap_path: str) -> dict:
         try:
             result = subprocess.run(
                 cmd, shell=True, capture_output=True, text=True, timeout=10,
+                env=_colmap_env(colmap_path),
             )
             combined = (result.stdout or "") + (result.stderr or "")
             return combined if result.returncode == 0 else ""
@@ -378,13 +381,33 @@ def _images_in(d: Path) -> list:
     return [p for p in Path(d).iterdir() if p.is_file() and p.suffix.lower() in _IMAGE_EXTS]
 
 
+def _colmap_env(executable) -> dict | None:
+    """Environment for launching COLMAP, or None to inherit ours.
+
+    Windows: the pre-built COLMAP ships its Qt platform plugins next to the
+    executable, and fails with "Qt platform plugin not found" unless
+    QT_PLUGIN_PATH (and PATH, for the DLLs) point there (#41).
+    """
+    if platform.system() != "Windows":
+        return None
+    exe = str(executable or "").strip('"')
+    if not exe or not os.path.isfile(exe):
+        return None
+    colmap_dir = os.path.dirname(exe)
+    env = os.environ.copy()
+    env["QT_PLUGIN_PATH"] = colmap_dir
+    env["PATH"] = colmap_dir + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def _run_colmap_step(log_file, executable: str, subcommand: str, *args: str, register_proc=None):
     cmd = [executable, subcommand, *args]
     log_file.write(f"\n+ {' '.join(cmd)}\n")
     log_file.flush()
     # Popen (not subprocess.run) so the running step can be terminated mid-flight
     # via register_proc — that's what the node's Stop button cancels.
-    proc = subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT,
+                            env=_colmap_env(executable))
     if register_proc is not None:
         register_proc(proc)
     returncode = proc.wait()
