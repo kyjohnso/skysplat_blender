@@ -3,19 +3,15 @@ import bpy
 import os
 import shutil
 import subprocess
-import tempfile
 import logging
 import platform
-import sys
-import json
 import time
 import re
+from pathlib import Path
 
 import numpy as np
 import mathutils
 import math
-import sqlite3
-import struct
 from mathutils import Matrix, Vector
 
 # Use relative import to get functions from utils directory
@@ -23,198 +19,19 @@ from ..utils.read_write_model import (
     read_model, write_model, qvec2rotmat, rotmat2qvec,
     Image, Point3D, Camera
 )
+from ..config import get_default_colmap_path
+from ..services.coords import (
+    pose_to_blender_matrix, export_world_transform,
+    focal_px_to_mm, continuous_quaternions,
+)
+from ..services.camera import parse_frame_number
 
 # Set up logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger('SkySplat')
 
 # Panel version constant
-PANEL_VERSION = "0.4.2"  # Updated for multi-instance support
-
-def get_default_colmap_path():
-    """Get default COLMAP path based on operating system"""
-    system = platform.system()
-    
-    if system == "Windows":
-        # Common installation paths on Windows
-        possible_paths = [
-            os.path.join(os.environ.get('PROGRAMFILES', 'C:\\Program Files'), 'COLMAP', 'COLMAP.exe'),
-            os.path.join(os.environ.get('PROGRAMFILES(X86)', 'C:\\Program Files (x86)'), 'COLMAP', 'COLMAP.exe'),
-            os.path.join(os.environ.get('LOCALAPPDATA', 'C:\\Users\\User\\AppData\\Local'), 'COLMAP', 'COLMAP.exe'),
-            os.path.join(os.environ.get('PROGRAMFILES', 'C:\\Program Files'), 'COLMAP', 'bin', 'COLMAP.exe'),
-            os.path.join(os.environ.get('PROGRAMFILES(X86)', 'C:\\Program Files (x86)'), 'COLMAP', 'bin', 'COLMAP.exe'),
-            os.path.join(os.environ.get('LOCALAPPDATA', 'C:\\Users\\User\\AppData\\Local'), 'COLMAP', 'bin', 'COLMAP.exe'),
-        ]
-        for path in possible_paths:
-            if os.path.exists(path):
-                return path
-        return ""
-    
-    elif system == "Darwin":  # macOS
-        # Common installation paths on macOS
-        possible_paths = [
-            "/Applications/COLMAP.app/Contents/MacOS/colmap",
-            "/usr/local/bin/colmap",
-            "/opt/homebrew/bin/colmap",
-            os.path.expanduser("~/Applications/COLMAP.app/Contents/MacOS/colmap")
-        ]
-        for path in possible_paths:
-            if os.path.exists(path):
-                return path
-        return ""
-    
-    elif system == "Linux":
-        # Try to find colmap in PATH on Linux
-        try:
-            result = subprocess.run(["which", "colmap"], capture_output=True, text=True, check=False)
-            if result.returncode == 0:
-                return result.stdout.strip()
-        except:
-            pass
-        
-        # Common installation paths on Linux
-        possible_paths = [
-            "/usr/bin/colmap",
-            "/usr/local/bin/colmap"
-        ]
-        for path in possible_paths:
-            if os.path.exists(path):
-                return path
-        return ""
-    
-    return ""
-
-# Cache for COLMAP options to avoid repeated subprocess calls
-_colmap_options_cache = {}
-
-def get_colmap_version_and_options(colmap_path):
-    """
-    Detect COLMAP option syntax by parsing help output.
-    
-    Uses dynamic detection instead of hard-coded version checks for better
-    forward compatibility with future COLMAP versions.
-    """
-    global _colmap_options_cache
-    
-    # Check cache first
-    cache_key = colmap_path or "colmap"
-    if cache_key in _colmap_options_cache:
-        return _colmap_options_cache[cache_key]
-    
-    colmap_command = f'"{colmap_path}"' if colmap_path else "colmap"
-    
-    # Default options (will be updated based on detection)
-    feature_gpu_option = None
-    matching_gpu_option = None
-    version_string = "unknown"
-    
-    # Helper function to get combined stdout+stderr from command
-    def get_help_output(cmd):
-        try:
-            result = subprocess.run(
-                cmd,
-                shell=True,
-                capture_output=True,
-                text=True,
-                timeout=10
-            )
-            # COLMAP may write help to stdout or stderr, so combine both
-            combined_output = (result.stdout or "") + (result.stderr or "")
-            return combined_output if result.returncode == 0 else ""
-        except Exception as e:
-            logger.debug(f"Command '{cmd}' failed: {e}")
-            return ""
-    
-    # Try to get version string (for logging purposes only, not for logic)
-    help_output = get_help_output(f'{colmap_command} help')
-    if help_output:
-        version_match = re.search(r'COLMAP\s+([\d.]+\S*)', help_output)
-        if version_match:
-            version_string = version_match.group(1)
-    
-    # Detect feature extraction GPU option by parsing help output
-    feature_help = get_help_output(f'{colmap_command} feature_extractor --help')
-    if feature_help:
-        # Check for each possible option in the help output
-        # Order matters: check newer option names first
-        if '--FeatureExtraction.use_gpu' in feature_help:
-            feature_gpu_option = 'FeatureExtraction.use_gpu'
-        elif '--SiftExtraction.use_gpu' in feature_help:
-            feature_gpu_option = 'SiftExtraction.use_gpu'
-    
-    # Detect matching GPU option by parsing sequential_matcher help output
-    matcher_help = get_help_output(f'{colmap_command} sequential_matcher --help')
-    if matcher_help:
-        # Check for each possible option in the help output
-        # Order matters: check newer option names first
-        if '--FeatureMatching.use_gpu' in matcher_help:
-            matching_gpu_option = 'FeatureMatching.use_gpu'
-        elif '--SiftMatching.use_gpu' in matcher_help:
-            matching_gpu_option = 'SiftMatching.use_gpu'
-    
-    # Use sensible defaults if detection failed
-    if feature_gpu_option is None:
-        logger.warning("Could not detect feature GPU option, using 'SiftExtraction.use_gpu' as default")
-        feature_gpu_option = 'SiftExtraction.use_gpu'
-    
-    if matching_gpu_option is None:
-        logger.warning("Could not detect matching GPU option, using 'SiftMatching.use_gpu' as default")
-        matching_gpu_option = 'SiftMatching.use_gpu'
-    
-    options = {
-        'feature_gpu_option': feature_gpu_option,
-        'matching_gpu_option': matching_gpu_option,
-        'version': version_string
-    }
-    
-    logger.info(f"Detected COLMAP {version_string}: feature GPU option = {feature_gpu_option}, matching GPU option = {matching_gpu_option}")
-    
-    # Cache the result
-    _colmap_options_cache[cache_key] = options
-    
-    return options
-
-def get_default_magick_path():
-    """Get default ImageMagick path based on operating system"""
-    system = platform.system()
-    
-    if system == "Windows":
-        # Common installation paths on Windows
-        possible_paths = [
-            os.path.join(os.environ.get('PROGRAMFILES', 'C:\\Program Files'), 'ImageMagick-7.0.10-Q16', 'magick.exe'),
-            os.path.join(os.environ.get('PROGRAMFILES', 'C:\\Program Files'), 'ImageMagick', 'magick.exe'),
-            os.path.join(os.environ.get('PROGRAMFILES(X86)', 'C:\\Program Files (x86)'), 'ImageMagick-7.0.10-Q16', 'magick.exe'),
-            os.path.join(os.environ.get('PROGRAMFILES(X86)', 'C:\\Program Files (x86)'), 'ImageMagick', 'magick.exe')
-        ]
-        for path in possible_paths:
-            if os.path.exists(path):
-                return path
-        return ""
-    
-    elif system == "Darwin" or system == "Linux":
-        # Try to find convert/magick in PATH on macOS/Linux
-        commands = ["magick", "convert"]  # ImageMagick 7 uses 'magick', older versions use 'convert'
-        for cmd in commands:
-            try:
-                result = subprocess.run(["which", cmd], capture_output=True, text=True, check=False)
-                if result.returncode == 0:
-                    return result.stdout.strip()
-            except:
-                pass
-        
-        # Common installation paths
-        possible_paths = [
-            "/usr/bin/magick",
-            "/usr/local/bin/magick",
-            "/usr/bin/convert",
-            "/usr/local/bin/convert"
-        ]
-        for path in possible_paths:
-            if os.path.exists(path):
-                return path
-        return ""
-    
-    return ""
+PANEL_VERSION = "0.5.0"
 
 class ColmapInstance(bpy.types.PropertyGroup):
     """Individual COLMAP instance with its own settings"""
@@ -453,270 +270,6 @@ class SKY_SPLAT_OT_remove_colmap_instance(bpy.types.Operator):
         return {'FINISHED'}
 
 
-def _get_colmap_env(command):
-    """Build environment with Qt plugin path for COLMAP on Windows"""
-    if platform.system() != "Windows":
-        return None
-
-    # Extract the colmap executable path from the command string
-    # Commands are formatted as: '"C:\path\to\colmap.exe" subcommand ...'
-    colmap_path = None
-    if command.startswith('"'):
-        end_quote = command.find('"', 1)
-        if end_quote > 0:
-            colmap_path = command[1:end_quote]
-
-    if not colmap_path or not os.path.isfile(colmap_path):
-        return None
-
-    colmap_dir = os.path.dirname(colmap_path)
-    env = os.environ.copy()
-    env["QT_PLUGIN_PATH"] = colmap_dir
-    env["PATH"] = colmap_dir + os.pathsep + env.get("PATH", "")
-    return env
-
-
-def run_command(command, cwd=None):
-    """Run a command and log its output"""
-    logger.info(f"Running command: {command}")
-
-    env = _get_colmap_env(command)
-
-    try:
-        result = subprocess.run(
-            command,
-            shell=True,
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            universal_newlines=True,
-            cwd=cwd,
-            env=env
-        )
-        
-        # Log both stdout and stderr - COLMAP often writes important info to stderr
-        if result.stdout.strip():
-            logger.info(f"Command stdout: {result.stdout.strip()}")
-        else:
-            logger.info("Command stdout: (empty)")
-            
-        if result.stderr.strip():
-            logger.info(f"Command stderr: {result.stderr.strip()}")
-        else:
-            logger.info("Command stderr: (empty)")
-            
-        return 0  # Success
-    except subprocess.CalledProcessError as e:
-        logger.error(f"Command failed with return code {e.returncode}: {e}")
-        if e.stdout and e.stdout.strip():
-            logger.error(f"Failed command stdout: {e.stdout.strip()}")
-        if e.stderr and e.stderr.strip():
-            logger.error(f"Failed command stderr: {e.stderr.strip()}")
-        return e.returncode
-
-
-def inspect_colmap_database(database_path):
-    """Inspect COLMAP database to diagnose feature extraction and matching issues"""
-    if not os.path.exists(database_path):
-        logger.error(f"Database not found: {database_path}")
-        return
-    
-    try:
-        conn = sqlite3.connect(database_path)
-        cursor = conn.cursor()
-        
-        # Check images table
-        cursor.execute("SELECT COUNT(*) FROM images")
-        image_count = cursor.fetchone()[0]
-        logger.info(f"Database contains {image_count} images")
-        
-        # Check keypoints table
-        cursor.execute("SELECT COUNT(*) FROM keypoints")
-        keypoint_count = cursor.fetchone()[0]
-        logger.info(f"Database contains {keypoint_count} keypoint entries")
-        
-        # Check matches table
-        cursor.execute("SELECT COUNT(*) FROM matches")
-        match_count = cursor.fetchone()[0]
-        logger.info(f"Database contains {match_count} image pair matches")
-        
-        # Get detailed keypoint info per image
-        cursor.execute("""
-            SELECT images.name, keypoints.rows, keypoints.cols
-            FROM images
-            LEFT JOIN keypoints ON images.image_id = keypoints.image_id
-        """)
-        keypoint_details = cursor.fetchall()
-        
-        for name, rows, cols in keypoint_details:
-            if rows is not None and cols is not None:
-                feature_count = rows
-                logger.info(f"Image '{name}': {feature_count} features detected")
-            else:
-                logger.warning(f"Image '{name}': No features detected!")
-        
-        # Check for successful matches
-        if match_count > 0:
-            cursor.execute("SELECT COUNT(*) FROM matches WHERE rows > 0")
-            successful_matches = cursor.fetchone()[0]
-            logger.info(f"Successful matches: {successful_matches}/{match_count}")
-        
-        conn.close()
-        
-    except Exception as e:
-        logger.error(f"Failed to inspect database: {e}")
-
-def validate_input_images(input_path):
-    """Validate input images and report potential issues"""
-    if not os.path.exists(input_path):
-        logger.error(f"Input path does not exist: {input_path}")
-        return False
-    
-    image_files = [f for f in os.listdir(input_path)
-                   if f.lower().endswith(('.jpg', '.png', '.jpeg'))]
-    
-    logger.info(f"Found {len(image_files)} images in input directory")
-    
-    if len(image_files) < 3:
-        logger.warning(f"Very few images ({len(image_files)}) - need at least 3 for reconstruction")
-        return False
-    
-    # Check image sizes and report any inconsistencies
-    try:
-        from PIL import Image
-        sizes = []
-        for img_file in image_files[:10]:  # Check first 10 images
-            img_path = os.path.join(input_path, img_file)
-            with Image.open(img_path) as img:
-                sizes.append(img.size)
-        
-        unique_sizes = list(set(sizes))
-        if len(unique_sizes) > 1:
-            logger.warning(f"Mixed image sizes detected: {unique_sizes}")
-        else:
-            logger.info(f"All images have consistent size: {unique_sizes[0]}")
-            
-    except ImportError:
-        logger.info("PIL not available - skipping image size validation")
-    except Exception as e:
-        logger.warning(f"Could not validate image sizes: {e}")
-    
-    return True
-
-def run_colmap_processing(colmap_path, use_gpu, colmap_instance):
-    """Run COLMAP processing with the given properties"""
-    # Get paths
-    source_path = colmap_instance.output_folder
-    input_path = os.path.join(source_path, "input")
-    database_path = os.path.join(source_path, "distorted", "database.db")
-    
-    # Validate input images first
-    logger.info("=== COLMAP Processing Started ===")
-    if not validate_input_images(input_path):
-        raise RuntimeError("Input image validation failed")
-    
-    # Configure COLMAP command
-    colmap_command = f'"{colmap_path}"' if colmap_path else "colmap"
-    use_gpu_val = 1 if use_gpu else 0
-    
-    # Get COLMAP version and appropriate options
-    colmap_options = get_colmap_version_and_options(colmap_path)
-    logger.info(f"Using COLMAP version: {colmap_options['version']}")
-    
-    # Create directories
-    os.makedirs(os.path.join(source_path, "distorted/sparse"), exist_ok=True)
-    
-    # Feature extraction
-    logger.info("=== Step 1: Feature Extraction ===")
-    feature_cmd = f'{colmap_command} feature_extractor ' \
-                 f'--database_path "{database_path}" ' \
-                 f'--image_path "{input_path}" ' \
-                 f'--ImageReader.single_camera 1 ' \
-                 f'--ImageReader.camera_model {colmap_instance.camera_model} ' \
-                 f'--{colmap_options["feature_gpu_option"]} {use_gpu_val}'
-    
-    if run_command(feature_cmd) != 0:
-        raise RuntimeError("Feature extraction failed")
-    
-    # Inspect database after feature extraction
-    logger.info("=== Feature Extraction Results ===")
-    inspect_colmap_database(database_path)
-    
-    # Feature matching - choose method based on matching_type
-    logger.info(f"=== Step 2: Feature Matching ({colmap_instance.matching_type}) ===")
-    if colmap_instance.matching_type == 'SEQUENTIAL':
-        matching_cmd = f'{colmap_command} sequential_matcher ' \
-                      f'--database_path "{database_path}" ' \
-                      f'--{colmap_options["matching_gpu_option"]} {use_gpu_val}'
-    else:  # EXHAUSTIVE
-        matching_cmd = f'{colmap_command} exhaustive_matcher ' \
-                      f'--database_path "{database_path}" ' \
-                      f'--{colmap_options["matching_gpu_option"]} {use_gpu_val}'
-    
-    if run_command(matching_cmd) != 0:
-        raise RuntimeError("Feature matching failed")
-    
-    # Inspect database after matching
-    logger.info("=== Feature Matching Results ===")
-    inspect_colmap_database(database_path)
-    
-    # Bundle adjustment
-    logger.info("=== Step 3: Bundle Adjustment (Mapper) ===")
-    mapper_cmd = f'{colmap_command} mapper ' \
-                f'--database_path "{database_path}" ' \
-                f'--image_path "{input_path}" ' \
-                f'--output_path "{source_path}/distorted/sparse" ' \
-                f'--Mapper.ba_global_function_tolerance=0.000001'
-    
-    if run_command(mapper_cmd) != 0:
-        raise RuntimeError("Bundle adjustment failed")
-    
-    # Check reconstruction results
-    sparse_dir = os.path.join(source_path, "distorted", "sparse", "0")
-    if os.path.exists(sparse_dir):
-        try:
-            cameras, images, points3D = read_model(sparse_dir)
-            logger.info(f"=== Reconstruction Results ===")
-            logger.info(f"Reconstructed {len(images)} images out of input images")
-            logger.info(f"Generated {len(points3D)} 3D points")
-            logger.info(f"Used {len(cameras)} camera models")
-            
-            if len(images) < 3:
-                logger.warning(f"WARNING: Only {len(images)} images reconstructed - this may indicate:")
-                logger.warning("1. Insufficient image overlap")
-                logger.warning("2. Poor image quality or lighting")
-                logger.warning("3. Sequential matcher not suitable for this image set")
-                logger.warning("4. Camera model mismatch")
-                logger.warning("Consider trying exhaustive matching or different camera model")
-                
-        except Exception as e:
-            logger.error(f"Could not read reconstruction results: {e}")
-    
-    # Image undistortion
-    logger.info("=== Step 4: Image Undistortion ===")
-    undist_cmd = f'{colmap_command} image_undistorter ' \
-                f'--image_path "{input_path}" ' \
-                f'--input_path "{source_path}/distorted/sparse/0" ' \
-                f'--output_path "{source_path}" ' \
-                f'--output_type COLMAP'
-    
-    if run_command(undist_cmd) != 0:
-        raise RuntimeError("Image undistortion failed")
-    
-    # Move files
-    files = os.listdir(os.path.join(source_path, "sparse"))
-    os.makedirs(os.path.join(source_path, "sparse/0"), exist_ok=True)
-    
-    for file in files:
-        if file == '0':
-            continue
-        source_file = os.path.join(source_path, "sparse", file)
-        destination_file = os.path.join(source_path, "sparse", "0", file)
-        shutil.move(source_file, destination_file)
-    
-    logger.info("=== COLMAP Processing Completed ===")
-    return True
-
 class SKY_SPLAT_OT_run_colmap(bpy.types.Operator):
     bl_idname = "skysplat.run_colmap"
     bl_label = "Run COLMAP"
@@ -731,55 +284,67 @@ class SKY_SPLAT_OT_run_colmap(bpy.types.Operator):
         return colmap_instance.input_folder and os.path.exists(colmap_instance.input_folder) and colmap_instance.output_folder
     
     def execute(self, context):
-        # Start timing
+        import time
+        from pathlib import Path
+        from ..services.colmap import (
+            run_reconstruction, FramesSource, ColmapParams, Manual,
+        )
+        from ..services.errors import ColmapError
+
         start_time = time.time()
-        
+
         props = context.scene.skysplat_colmap_props
         colmap_instance = props.colmap_instances[props.active_colmap_index]
-        
-        # Test if input folder contains images
+
+        # Validate images exist in input_folder
         image_files = [f for f in os.listdir(colmap_instance.input_folder)
-                      if f.lower().endswith(('.jpg', '.png', '.jpeg'))]
-        
+                       if f.lower().endswith(('.jpg', '.png', '.jpeg'))]
         if not image_files:
             self.report({'ERROR'}, "No image files found in input folder")
             return {'CANCELLED'}
-        
-        # Create output folder and input subfolder
-        os.makedirs(colmap_instance.output_folder, exist_ok=True)
-        input_path = os.path.join(colmap_instance.output_folder, "input")
-        os.makedirs(input_path, exist_ok=True)
-        
-        # Copy images to COLMAP input folder
+
+        # Create output folder and copy images into output_folder/input
+        output_folder = colmap_instance.output_folder
+        os.makedirs(output_folder, exist_ok=True)
+        input_path = Path(output_folder) / "input"
+        input_path.mkdir(parents=True, exist_ok=True)
         for img in image_files:
             src = os.path.join(colmap_instance.input_folder, img)
-            dst = os.path.join(input_path, img)
-            if not os.path.exists(dst):
-                shutil.copy2(src, dst)
-        
+            dst = input_path / img
+            if not dst.exists():
+                shutil.copy2(src, str(dst))
+
+        sources = [FramesSource(
+            path=input_path,
+            source_id=colmap_instance.name,
+            camera_model=Manual(model=colmap_instance.camera_model, params=[]),
+        )]
+        params = ColmapParams(
+            mode="joint",
+            matching=("sequential" if colmap_instance.matching_type == "SEQUENTIAL" else "exhaustive"),
+            use_gpu=props.use_gpu,
+            colmap_executable=props.colmap_path or "colmap",
+        )
+
+        log_path = Path(output_folder) / "colmap_run.log"
+
         try:
-            # Run COLMAP processing
-            run_colmap_processing(props.colmap_path, props.use_gpu, colmap_instance)
-            
-            # Auto-update model paths after successful COLMAP run
-            colmap_instance.model_import_path = os.path.join(colmap_instance.output_folder, "sparse", "0")
-            colmap_instance.images_path = os.path.join(colmap_instance.output_folder, "images")
-            if not colmap_instance.model_export_path:
-                colmap_instance.model_export_path = os.path.join(colmap_instance.output_folder, "transformed")
-            
-            # Mark as processed
-            colmap_instance.is_processed = True
-            
-            # Calculate and print timing
-            end_time = time.time()
-            total_time = end_time - start_time
-            print(f"COLMAP processing completed in {total_time:.2f} seconds")
-            
-            self.report({'INFO'}, f"COLMAP processing completed successfully")
-            return {'FINISHED'}
-        except Exception as e:
-            self.report({'ERROR'}, f"COLMAP processing failed: {str(e)}")
+            run_reconstruction(sources, Path(output_folder), params, log_path=log_path)
+        except ColmapError as exc:
+            self.report({'ERROR'}, f"COLMAP failed: {exc}")
             return {'CANCELLED'}
+
+        # Populate downstream paths so dependent operators unlock
+        colmap_instance.model_import_path = os.path.join(output_folder, "sparse", "0")
+        colmap_instance.images_path = os.path.join(output_folder, "images")
+        if not colmap_instance.model_export_path:
+            colmap_instance.model_export_path = os.path.join(output_folder, "transformed")
+
+        colmap_instance.is_processed = True
+
+        total_time = time.time() - start_time
+        self.report({'INFO'}, f"COLMAP completed for {colmap_instance.name} in {total_time:.2f}s")
+        return {'FINISHED'}
 
 
 class SKY_SPLAT_OT_prepare_brush_dataset(bpy.types.Operator):
@@ -819,73 +384,26 @@ class SKY_SPLAT_OT_prepare_brush_dataset(bpy.types.Operator):
             # Define paths
             export_path = colmap_instance.model_export_path
             images_path = colmap_instance.images_path
-            
+
             # Determine source sparse model path
             transformed_sparse_src = os.path.join(export_path, "sparse", "0")
             if not os.path.exists(transformed_sparse_src):
-                # Model files might be directly in export path
                 transformed_sparse_src = export_path
-            
-            # Create brush dataset directory (next to the export path)
+
             parent_dir = os.path.dirname(export_path)
             brush_dataset_dir = os.path.join(parent_dir, "brush_dataset")
-            os.makedirs(brush_dataset_dir, exist_ok=True)
-            
-            # Create sparse directory structure
-            brush_sparse_dir = os.path.join(brush_dataset_dir, "sparse", "0")
-            os.makedirs(brush_sparse_dir, exist_ok=True)
-            
-            # Create images directory
-            brush_images_dir = os.path.join(brush_dataset_dir, "images")
-            os.makedirs(brush_images_dir, exist_ok=True)
-            
-            # Copy sparse model files
-            sparse_files = ['cameras.bin', 'images.bin', 'points3D.bin']
-            for filename in sparse_files:
-                src_file = os.path.join(transformed_sparse_src, filename)
-                dst_file = os.path.join(brush_sparse_dir, filename)
-                if os.path.exists(src_file):
-                    shutil.copy2(src_file, dst_file)
-                    logger.info(f"Copied {filename} to brush dataset")
-                else:
-                    # Try .txt versions if .bin doesn't exist
-                    txt_filename = filename.replace('.bin', '.txt')
-                    src_file = os.path.join(transformed_sparse_src, txt_filename)
-                    dst_file = os.path.join(brush_sparse_dir, txt_filename)
-                    if os.path.exists(src_file):
-                        shutil.copy2(src_file, dst_file)
-                        logger.info(f"Copied {txt_filename} to brush dataset")
-            
-            # Create symbolic links or copy images (depending on OS)
-            if platform.system() == "Windows":
-                # On Windows, copy images (symbolic links can be problematic)
-                for filename in os.listdir(images_path):
-                    if filename.lower().endswith(('.jpg', '.jpeg', '.png')):
-                        src_file = os.path.join(images_path, filename)
-                        dst_file = os.path.join(brush_images_dir, filename)
-                        if not os.path.exists(dst_file):
-                            shutil.copy2(src_file, dst_file)
-            else:
-                # On Unix-like systems, create symbolic links to save space
-                try:
-                    # Remove existing link if it exists
-                    if os.path.islink(brush_images_dir):
-                        os.unlink(brush_images_dir)
-                    elif os.path.exists(brush_images_dir):
-                        shutil.rmtree(brush_images_dir)
-                    
-                    # Create symbolic link
-                    os.symlink(os.path.abspath(images_path), brush_images_dir)
-                    logger.info("Created symbolic link to images directory")
-                except OSError:
-                    # Fall back to copying if symbolic link fails
-                    for filename in os.listdir(images_path):
-                        if filename.lower().endswith(('.jpg', '.jpeg', '.png')):
-                            src_file = os.path.join(images_path, filename)
-                            dst_file = os.path.join(brush_images_dir, filename)
-                            if not os.path.exists(dst_file):
-                                shutil.copy2(src_file, dst_file)
-            
+
+            from ..services.brush import prepare_dataset
+            from ..services.errors import BrushError
+            try:
+                prepare_dataset(
+                    Path(transformed_sparse_src),
+                    Path(images_path),
+                    Path(brush_dataset_dir),
+                )
+            except BrushError as exc:
+                raise RuntimeError(str(exc)) from exc
+
             # Mark as prepared
             colmap_instance.brush_dataset_prepared = True
             
@@ -1040,45 +558,11 @@ class SKY_SPLAT_OT_load_colmap_model(bpy.types.Operator):
                 
                 # Set focal length if available
                 if hasattr(camera, 'params') and len(camera.params) > 0:
-                    focal_length_pixels = camera.params[0]
-                    sensor_width_mm = 36.0  # Standard full frame width
-                    focal_length_mm = (focal_length_pixels * sensor_width_mm) / camera.width
-                    cam_data.lens = focal_length_mm
-                
-                # Camera transformation
-                # In COLMAP, camera transform is world-to-camera, but Blender expects camera-to-world
-                
-                # Get rotation matrix from quaternion
-                R = qvec2rotmat(image.qvec)
-                R = np.array(R)
-                
-                # Get translation vector
-                t = np.array(image.tvec)
-                
-                # Compute camera center in world coordinates: C = -R^T * t
-                cam_center = -R.T @ t
-                
-                # For Blender, we need the camera-to-world transformation
-                # The rotation part is R^T (inverse of world-to-camera rotation)
-                R_cam_to_world = R.T
-                
-                # Convert to Blender matrix format
-                rotation_matrix = mathutils.Matrix((
-                    (R_cam_to_world[0][0], R_cam_to_world[0][1], R_cam_to_world[0][2]),
-                    (R_cam_to_world[1][0], R_cam_to_world[1][1], R_cam_to_world[1][2]),
-                    (R_cam_to_world[2][0], R_cam_to_world[2][1], R_cam_to_world[2][2])
-                )).to_4x4()
-                
-                # Set camera location
-                rotation_matrix.translation = Vector((cam_center[0], cam_center[1], cam_center[2]))
-                
-                # Apply coordinate system transformation to fix camera orientation
-                # COLMAP uses a different camera coordinate system than Blender
-                # We need to rotate 180 degrees around X-axis to flip the camera right-side up
-                x_rotation = mathutils.Matrix.Rotation(math.pi, 4, 'X')
-                
-                # Set the final camera transformation
-                cam_obj.matrix_world = rotation_matrix @ x_rotation
+                    cam_data.lens = focal_px_to_mm(camera.params[0], camera.width)
+
+                # COLMAP stores world-to-camera; the service inverts it and
+                # applies the shared COLMAP->Blender camera axis flip.
+                cam_obj.matrix_world = pose_to_blender_matrix(image.qvec, image.tvec)
                 
                 # Store COLMAP IDs and original filename information
                 cam_obj['colmap_image_id'] = image_id
@@ -1155,101 +639,21 @@ class SKY_SPLAT_OT_export_colmap_model(bpy.types.Operator):
             export_dir = os.path.join(colmap_instance.model_export_path, "sparse", "0")
             os.makedirs(export_dir, exist_ok=True)
             
-            # Read the original model
-            cameras, images, points3D = read_model(source_path)
-            
-            logger.info("Exporting model without coordinate transformation")
-            
-            # Extract scaling from the root's transformation
-            # This is uniform scale - average of X, Y, Z scales
-            scale_factor = (root.scale.x + root.scale.y + root.scale.z) / 3.0
-            logger.info(f"Detected scale factor: {scale_factor}")
-            
-            # Create a dictionary of image objects by ID for quick lookup
-            image_objects = {}
-            for obj in bpy.data.objects:
-                if 'colmap_image_id' in obj and 'colmap_instance_name' in obj:
-                    if obj['colmap_instance_name'] == colmap_instance.name:
-                        image_objects[obj['colmap_image_id']] = obj
-            
-            # Update camera poses based on the transformed Blender objects
-            for image_id, image in images.items():
-                if image_id in image_objects:
-                    obj = image_objects[image_id]
-                    
-                    # Get world transformation (includes the root transformation)
-                    # This is camera-to-world in Blender
-                    world_matrix = obj.matrix_world
-                    
-                    # Decompose the matrix to get location, rotation, and scale separately
-                    loc, rot, scale = world_matrix.decompose()
-                    
-                    # Keep the scaled location (important!)
-                    camera_center = np.array([loc.x, loc.y, loc.z])
-                    
-                    # Normalize the rotation to remove scale influence (important!)
-                    rot_matrix = rot.to_matrix().normalized().to_3x3()
-                    
-                    # Need to undo the X-axis rotation we applied during import
-                    x_rotation_inv = mathutils.Matrix.Rotation(-math.pi, 3, 'X')
-                    corrected_rotation = rot_matrix @ x_rotation_inv
-                    R = np.array(corrected_rotation)
-                    
-                    # COLMAP's R is the inverse (transpose) of camera-to-world rotation
-                    R_colmap = R.T
-                    
-                    # COLMAP's t is -R_colmap * camera_center
-                    t_colmap = -R_colmap @ camera_center
-                    
-                    # Convert rotation matrix to quaternion using the COLMAP function
-                    qvec = rotmat2qvec(R_colmap)
-                    
-                    # Create a new Image object with updated transformation AND preserve filename
-                    images[image_id] = Image(
-                        id=image.id,
-                        qvec=qvec,
-                        tvec=np.array(t_colmap),
-                        camera_id=image.camera_id,
-                        name=image.name,  # This preserves the original filename!
-                        xys=image.xys,
-                        point3D_ids=image.point3D_ids
-                    )
-            
-            # Transform point cloud if needed
-            point_cloud = None
-            for obj in bpy.data.objects:
-                if 'colmap_points3D' in obj and obj.parent == root:
-                    point_cloud = obj
-                    break
-            
-            if point_cloud and points3D:
-                # Get global transformation of the point cloud
-                pc_matrix = point_cloud.matrix_world
-                
-                # Create transformed points3D dictionary
-                transformed_points3D = {}
-                for point_id, point in points3D.items():
-                    # Create a vector for the point
-                    point_vec = Vector((point.xyz[0], point.xyz[1], point.xyz[2]))
-                    
-                    # Apply the transformation directly
-                    final_point = pc_matrix @ point_vec
-                    
-                    # Create a new Point3D object with transformed position
-                    transformed_points3D[point_id] = Point3D(
-                        id=point.id,
-                        xyz=np.array([final_point.x, final_point.y, final_point.z]),
-                        rgb=point.rgb,
-                        error=point.error,
-                        image_ids=point.image_ids,
-                        point2D_idxs=point.point2D_idxs
-                    )
-                
-                # Replace the original points with transformed ones
-                points3D = transformed_points3D
-            
+            # Read the original model via the service.
+            from ..services.colmap import read_model, write_model
+            from ..services.transform import apply_transform
+
+            model = read_model(Path(source_path))
+
+            # Build the world transform from the COLMAP_Root empty's matrix_world,
+            # composed with the shared convention flip (undoes the camera axis
+            # flip applied during import).
+            world_xform = export_world_transform(root.matrix_world)
+
+            transformed = apply_transform(model, world_xform)
+
             # Write the updated model
-            write_model(cameras, images, points3D, export_dir)
+            write_model(transformed, Path(export_dir), ext=".bin")
             
             # Mark as exported
             colmap_instance.is_exported = True
@@ -1298,27 +702,16 @@ class SKY_SPLAT_OT_create_camera_animation(bpy.types.Operator):
                 self.report({'ERROR'}, "No COLMAP cameras found for this instance")
                 return {'CANCELLED'}
 
-            # Parse frame numbers from camera names
+            # Parse frame numbers — prefer the original COLMAP image filename
+            # (stored on load) over the object name, which Blender may have
+            # suffixed (".001") or the user renamed.
             frame_camera_map = {}
             for cam_obj in colmap_cameras:
-                # Get the camera name (e.g., "Camera_frame_00001" or "Camera_frame_00001.001")
-                cam_name = cam_obj.name
-
-                # Extract the frame number
-                # Look for pattern like "frame_00001" or just the numeric part
-                # Try to find frame_XXXXX pattern first
-                match = re.search(r'frame[_-]?(\d+)', cam_name, re.IGNORECASE)
-                if match:
-                    frame_num = int(match.group(1))
-                else:
-                    # Try to find just a number sequence
-                    match = re.search(r'(\d{4,})', cam_name)
-                    if match:
-                        frame_num = int(match.group(1))
-                    else:
-                        logger.warning(f"Could not parse frame number from camera name: {cam_name}")
-                        continue
-
+                source_name = cam_obj.get('original_filename') or cam_obj.name
+                frame_num = parse_frame_number(source_name)
+                if frame_num is None:
+                    logger.warning(f"Could not parse frame number from camera: {cam_obj.name}")
+                    continue
                 frame_camera_map[frame_num] = cam_obj
 
             if not frame_camera_map:
@@ -1366,10 +759,7 @@ class SKY_SPLAT_OT_create_camera_animation(bpy.types.Operator):
                     cam_data.lens_unit = 'MILLIMETERS'
 
                     if hasattr(colmap_camera, 'params') and len(colmap_camera.params) > 0:
-                        focal_length_pixels = colmap_camera.params[0]
-                        sensor_width_mm = 36.0  # Standard full frame width
-                        focal_length_mm = (focal_length_pixels * sensor_width_mm) / colmap_camera.width
-                        cam_data.lens = focal_length_mm
+                        cam_data.lens = focal_px_to_mm(colmap_camera.params[0], colmap_camera.width)
 
                     logger.info(f"Set camera resolution to {colmap_camera.width}x{colmap_camera.height}")
 
@@ -1400,15 +790,9 @@ class SKY_SPLAT_OT_create_camera_animation(bpy.types.Operator):
                 locations.append(loc)
                 quaternions.append(rot_quat)
 
-            # Ensure quaternion continuity by making sure each quaternion is in the same hemisphere
-            # as the previous one (avoiding 180-degree flips)
-            for i in range(1, len(quaternions)):
-                # Check if we need to flip the quaternion to maintain continuity
-                # q and -q represent the same rotation, so we pick the one closer to the previous
-                dot_product = quaternions[i].dot(quaternions[i-1])
-                if dot_product < 0:
-                    # Flip the quaternion to maintain continuity
-                    quaternions[i].negate()
+            # Ensure quaternion continuity (q and -q are the same rotation;
+            # keep consecutive keys in the same hemisphere).
+            quaternions = continuous_quaternions(quaternions)
 
             # Create keyframes for each frame
             for i, frame_num in enumerate(sorted_frames):
