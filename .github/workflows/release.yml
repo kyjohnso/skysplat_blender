@@ -42,7 +42,7 @@ jobs:
         mkdir -p "${BUILD_DIR}"
         
         # Copy common files (excluding binaries and images)
-        for item in __init__.py .gitattributes .gitignore config.py LICENSE README.md requirements.txt .claude .github docs operators ui utils website; do
+        for item in __init__.py .gitattributes .gitignore config.py LICENSE README.md requirements.txt .claude .github docs nodes operators services ui utils website; do
           if [ -e "${item}" ]; then
             cp -r "${item}" "${BUILD_DIR}/"
           fi
@@ -74,7 +74,7 @@ jobs:
         mkdir -p "${BUILD_DIR}/binaries"
         
         # Copy common files
-        for item in __init__.py .gitattributes .gitignore config.py LICENSE README.md requirements.txt .claude .github docs operators ui utils website; do
+        for item in __init__.py .gitattributes .gitignore config.py LICENSE README.md requirements.txt .claude .github docs nodes operators services ui utils website; do
           if [ -e "${item}" ]; then
             cp -r "${item}" "${BUILD_DIR}/"
           fi
@@ -116,7 +116,7 @@ jobs:
         mkdir -p "${BUILD_DIR}/binaries"
         
         # Copy common files
-        for item in __init__.py .gitattributes .gitignore config.py LICENSE README.md requirements.txt .claude .github docs operators ui utils website; do
+        for item in __init__.py .gitattributes .gitignore config.py LICENSE README.md requirements.txt .claude .github docs nodes operators services ui utils website; do
           if [ -e "${item}" ]; then
             cp -r "${item}" "${BUILD_DIR}/"
           fi
@@ -158,7 +158,7 @@ jobs:
         mkdir -p "${BUILD_DIR}/binaries"
         
         # Copy common files
-        for item in __init__.py .gitattributes .gitignore config.py LICENSE README.md requirements.txt .claude .github docs operators ui utils website; do
+        for item in __init__.py .gitattributes .gitignore config.py LICENSE README.md requirements.txt .claude .github docs nodes operators services ui utils website; do
           if [ -e "${item}" ]; then
             cp -r "${item}" "${BUILD_DIR}/"
           fi
