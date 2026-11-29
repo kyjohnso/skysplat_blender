@@ -2,87 +2,46 @@
 
 # SkySplat: 3DGS Blender Toolkit
 
-SkySplat is a comprehensive Blender addon that streamlines the complete workflow for creating 3D Gaussian Splats from drone footage. **Now with full multi-instance support and Blender 5.0 compatibility**, SkySplat provides a seamless pipeline from video import through frame extraction, COLMAP reconstruction, model transformation, camera animation, and Gaussian Splatting training - all within Blender.
+SkySplat is a Blender addon for creating 3D Gaussian Splats from video and photos without leaving Blender. You wire up a node graph that goes from source footage through frame extraction, COLMAP reconstruction, alignment, camera animation, and Gaussian Splatting training with [Brush](https://github.com/ArthurBrussee/brush).
 
-**✨ New in Version 0.4.0: Multi-Instance Workflow**
+<img src="images/indycar_splat_cleaned.jpg" width="700" alt="Gaussian splat of a 1911 Indy car, built from two phone videos and nine photos">
 
-In version 0.3.0 and earlier, if you wanted to process different scenes in the same blend file you had to manually rename, move, and sort through the automatically created files. Now in v0.4.0 you can process multiple videos in the same .blend file without any file collisions! Each panel (Video, COLMAP, Brush) now supports multiple independent instances, allowing you to:
-- Load and extract frames from multiple drone videos
-- Run COLMAP processing on different datasets
-- Transform and export multiple COLMAP models independently
-- Train multiple Gaussian Splat models
+*One splat from two phone videos (one landscape, one portrait) and nine DSLR photos, reconstructed together.*
 
-All with automatic path management ensuring no conflicts between projects.
+**✨ New in Version 0.5.0: Node Editor and Multi-Video Reconstruction**
 
-Also, now in version 0.4.0 you can automatically animate a camera to follow the COLMAP cameras and create key frames. This enables you to make sweet transition videos between the captured video and the rendered 3dgs.
+- **A node editor for the whole pipeline.** Each step is a node; connect them and run them in order.
+- **Several videos in one model.** Merge frames from any number of videos into a single COLMAP reconstruction and a single splat. Each video gets its own camera model, so mixing landscape and portrait clips or different phones works.
+- **Stills alongside video.** Add a folder of photos to the same reconstruction, with one camera model per photo if they come from mixed cameras or zooms.
+- **Align in the viewport.** Preview the COLMAP point cloud, move, rotate, and scale it, and bake that transform into the model before training.
+- **One animated camera per video**, keyframed from the COLMAP poses.
+- **Live logs and a Stop button** for COLMAP and Brush runs.
 
-<img src="images/pumproom_7000_5.png" width="700" alt="Pumproom 3D Gaussian Splat">
+The original sidebar (N-menu) workflow still works, but it is now legacy and will be deprecated. It is summarized [at the end of this page](#legacy-sidebar-n-menu-workflow).
 
-## Key Features
+<img src="images/node_graph_multi_video.png" width="900" alt="SkySplat node graph: two videos and a folder of stills merged into one COLMAP reconstruction and one splat">
 
-### 🎬 Multi-Instance Video Management
-- **Load multiple videos** with independent settings and frame extraction parameters
-- **Video instances** maintain separate paths and configurations
-- Automatic detection and loading of SRT metadata files per video
-- Smart path management prevents file collisions between projects
+## The Nodes
 
-<img src="images/video_panel_multi_instance.png" width="400" alt="Video Panel Multi-Instance">
+Add nodes with **Shift+A → SkySplat** in the SkySplat node editor.
 
-### 📸 Flexible Frame Extraction
-- Extract frames from multiple videos with customizable parameters (start, end, step)
-- Automatic output folder creation based on video filename
-- Independent frame extraction settings per video instance
-- Optimized for aerial footage processing
+<img src="images/node_add_menu.png" width="400" alt="SkySplat Add menu listing all node types">
 
-<img src="images/video_panel_frame_extraction.png" width="400" alt="Video Panel Frame Extraction">
-
-### 🎯 Multi-Instance COLMAP Integration
-- **Multiple COLMAP instances** - process different datasets
-- Each instance maintains independent input/output paths
-- No file conflicts when processing multiple reconstructions
-- Path synchronization between video processing and reconstruction
-- Support for both sequential and exhaustive matching
-
-<img src="images/colmap_panel_settings_and_processing.png" width="400" alt="COLMAP Panel Settings">
-
-### 🔄 COLMAP Model Transformation
-- Load COLMAP sparse reconstructions directly into Blender
-- Scale, rotate, and translate models in Blender's 3D environment
-- Export transformed models for Gaussian Splatting training
-- Multiple COLMAP instances can be transformed independently
-- Natural coordinate system alignment for better results
-
-<img src="images/colmap_panel_transformation_and_dataset.png" width="400" alt="COLMAP Transformation Panel">
-
-### 🎥 **NEW: Animated Camera Creation**
-- **Automatically create animated cameras** from COLMAP camera positions
-- Camera keyframes aligned to each reconstructed frame
-- Smooth quaternion-based rotation interpolation (no gimbal lock!)
-- Automatic camera resolution matching from COLMAP data
-- Perfect for creating flythrough animations or previewing reconstructions
-
-<img src="images/colmap_panel_camera_animation.png" width="400" alt="Camera Animation Panel">
-
-<img src="images/animated_camera_perspective.gif" width="500" alt="Camera Animation - Camera View">
-
-*Camera animation from COLMAP reconstruction - camera view*
-
-<img src="images/animated_camera_outside_perspective.gif" width="500" alt="Camera Animation - Outside View">
-
-*Camera animation from COLMAP reconstruction - outside perspective*
-
-### 🌟 Multi-Instance Gaussian Splatting (Brush)
-- **Multiple splat instances** - train different models
-- Integration with Arthur Brussee's [Brush App](https://github.com/ArthurBrussee/brush)
-- Pre-compiled binaries available for all platforms
-- Independent training parameters per splat instance
-- Brush dataset preparation with automatic path linking
-- Real-time training viewer option
-- No file conflicts between training sessions
-
-<img src="images/brush_panel_instances.png" width="400" alt="Brush Panel Instances">
-</br>
-<img src="images/brush_panel_training_parameters.png" width="400" alt="Brush Training Parameters">
+| Node | What it does |
+|---|---|
+| **Video** | Points at a video file and loads it into Blender's sequencer. |
+| **Frames Folder** | Points at an existing folder of images (photos or already-extracted frames). |
+| **Frame Extract** | Extracts frames from a Video with start, end, and step. |
+| **Per-Image Cameras** | Gives every image in a folder its own camera model, for stills from mixed cameras, zooms, or orientations. |
+| **Merge Frames** | Combines several frame sources into one reconstruction, one camera model per source. |
+| **COLMAP Reconstruct** | Runs COLMAP feature extraction, matching, mapping, and undistortion. |
+| **Load COLMAP** | Uses an existing COLMAP sparse model on disk instead of running COLMAP. |
+| **Transform COLMAP** | Bakes a move/rotate/scale into the model, set by an object in the viewport or by typed values. |
+| **Export COLMAP** | Writes the model to a folder of your choice in the standard `sparse/0` layout. |
+| **COLMAP Cameras** | Creates keyframed Blender cameras from the COLMAP poses, one per source. |
+| **Brush Dataset** | Lays out the model and images the way Brush expects. |
+| **Brush Train** | Trains the Gaussian splat with Brush. |
+| **Splat Output** | Lists the exported `.ply` files with a copy-path button for each. |
 
 ## Requirements
 
@@ -141,7 +100,7 @@ The executable will typically be installed to `/usr/bin/colmap`.
 3. The executable will be at `C:\Program Files\COLMAP\bin\colmap.exe`
 4. Optionally, add the `bin` directory to your system PATH for easier access
 
-**Note:** For SkySplat to work properly, you'll need to know the path to the COLMAP executable. The addon will attempt to auto-detect common installation paths, but you can manually specify the path in the COLMAP panel if needed.
+**Note:** For SkySplat to work properly, you'll need to know the path to the COLMAP executable. The addon will attempt to auto-detect common installation paths, but you can manually specify the path on the COLMAP Reconstruct node if needed.
 
 ### 3. Fix Brush Binary Permissions
 
@@ -195,17 +154,107 @@ For the most up-to-date version or if you want to modify the source code:
    - **Windows**: `target/release/brush_app.exe`
    - **macOS/Linux**: `target/release/brush_app`
 
-**Important**: You will need to know the full path to the compiled executable (e.g., `/home/username/brush/target/release/brush_app`) as you'll need to specify this path in the SkySplat 3DGS panel's "Brush Executable" field.
+**Important**: You will need to know the full path to the compiled executable (e.g., `/home/username/brush/target/release/brush_app`) as you'll need to specify this path in the Brush Train node's "Brush" field.
 
-**Note**: The SkySplat addon will automatically attempt to detect the bundled binaries first, then fall back to common build locations like `~/projects/brush/target/release/brush_app`. If none are found, you can manually specify the path in the 3DGS panel.
+**Note**: The SkySplat addon will automatically attempt to detect the bundled binaries first, then fall back to common build locations like `~/projects/brush/target/release/brush_app`. If none are found, you can manually specify the path on the Brush Train node.
 
 ---
 
-## Running Blender from Command Line
+## Node Workflow Walkthrough
 
-To monitor the detailed output of COLMAP processing, Brush training, and other operations, it's recommended to run Blender from the command line. This allows you to see real-time console output and debug information that isn't visible in the Blender GUI.
+This walkthrough builds the splat shown above. You can follow along with the same data: [1911_indycar_example.zip](https://skysplat.net/1911_indycar_example.zip) (350 MB) contains the two videos and a `single_frames` folder with nine photos.
 
-### Command Line Usage
+Save your `.blend` first. Each node keeps its output in its own folder under `skysplat_workspace/` next to the `.blend` (or in your home folder if the file is unsaved).
+
+### 1. Open the SkySplat node editor
+- Change any editor area's **Editor Type** to **SkySplat**
+- Click **New** to create a node tree
+- Press **Shift+A → SkySplat** to add nodes. Dragging a link out of a socket into empty space also opens a search of compatible nodes
+
+### 2. Add your sources
+- **Video**: one node per video. Set the file path and click **Run** to load it into the sequencer
+- **Frames Folder**: for photos, point it at the folder and click **Run**
+
+### 3. Extract frames
+- Connect each Video to a **Frame Extract** node
+- Running the Video node fills in the frame range and picks a step that gives roughly 150 frames; adjust if you want more or fewer
+- Click **Run** on each Frame Extract
+
+### 4. Combine the sources
+- Add a **Merge Frames** node and connect every Frame Extract to it. A new input appears as you connect each one
+- For photos from mixed cameras, zooms, or orientations, put a **Per-Image Cameras** node between the Frames Folder and Merge Frames. Photos that all share one camera and zoom can connect directly
+- Click **Run**. The node reports how many sources are connected
+
+A single video does not need Merge Frames: connect Frame Extract straight to COLMAP Reconstruct.
+
+### 5. Run COLMAP
+- Connect Merge Frames to **COLMAP Reconstruct**
+- Choose the camera model and matching type. Use **Exhaustive** matching for multi-video runs so frames from different videos are matched against each other
+- Click **Run**. COLMAP runs in the background and Blender stays responsive
+- The **log button** next to Run opens a live log in a text editor window, the **folder button** opens the node's output folder, and a **Stop** button appears while the node is running
+
+<img src="images/node_colmap_log.jpg" width="600" alt="Live COLMAP log in Blender's text editor">
+
+Matching time grows quickly with the number of images, since every image is compared with every other one. Around 150 frames per video is a good starting point.
+
+### 6. Align the model
+- Connect COLMAP Reconstruct to **Transform COLMAP**
+- Click **Show in Viewport**. The COLMAP point cloud appears under an empty, and that empty becomes the node's transform object
+- Move, rotate, and scale the empty until the scene sits where you want it. Keep the scale uniform (the same on X, Y, and Z)
+- Click **Run** to bake the transform into the model. Everything downstream uses the aligned model
+
+<img src="images/node_transform_object.png" width="320" alt="Transform COLMAP node using a viewport object"> <img src="images/node_transform_fields.png" width="320" alt="Transform COLMAP node with typed location, rotation, and scale">
+
+*Left: transform taken from the preview empty. Right: with no object set, type the location, rotation, and scale directly.*
+
+### 7. Create animated cameras
+- Connect Transform COLMAP to **COLMAP Cameras** and click **Run**
+- You get one keyframed camera per video (and one per photo when Per-Image Cameras is used), named `SkySplatCam_<source>`
+- **Set Scene Range/Resolution** sets the scene's frame range and render resolution from the first camera
+
+<img src="images/node_camera_motion_paths.jpg" width="800" alt="Camera paths of both videos around the reconstructed car">
+
+*Both video cameras' paths around the car, shown with Blender's motion paths, plus the still-photo cameras.*
+
+<img src="images/node_colmap_cameras.jpg" width="700" alt="Still-photo cameras positioned around the reconstruction">
+
+Blender uses one render resolution for the whole scene, so when sources have different shapes (landscape and portrait, for example) every camera is drawn with the first camera's frame shape. The camera positions and orientations are still correct.
+
+### 8. Train the splat
+- Connect Transform COLMAP to **Brush Dataset** and click **Run**
+- Connect Brush Dataset to **Brush Train**, set the total steps and maximum resolution, and click **Run**
+- Turn on **With Viewer** to watch training in the Brush window
+
+<img src="images/brush_viewer_indycar.jpg" width="700" alt="Brush viewer during training, comparing the splat with a source photo">
+
+Brush only prints its progress to a terminal, so the Brush Train log is currently empty. Use the viewer to follow training.
+
+### 9. Load and clean up the splat
+- Connect Brush Train to **Splat Output**. It lists the exported `.ply` files, each with a button that copies its path
+- Import the `.ply` with a splat addon such as [KIRI Innovation's 3DGS Render Addon](https://github.com/Kiri-Innovation/3dgs-render-blender-addon). Because the model was aligned before training, the splat is in the same coordinates as the aligned point cloud
+- A raw splat usually includes the surroundings and stray "floaters". In Edit Mode, select the points you don't want and delete them
+
+<img src="images/indycar_splat_raw.jpg" width="700" alt="Raw splat including the surrounding museum and floaters">
+
+*The raw splat: the whole room came along.*
+
+<img src="images/indycar_splat_cleanup_selection.jpg" width="700" alt="Top view with everything outside the car's platform selected for deletion">
+
+*From the top view, everything outside the platform is selected and deleted.*
+
+<img src="images/indycar_splat_cleaned_side.jpg" width="700" alt="Cleaned splat from the side">
+
+### Tips
+- **Status**: each node shows Clean (never run), Dirty (an input or setting changed since the last run), Running, Done, or an error. Re-run a Dirty node, then the nodes after it
+- **Run order**: Run acts on one node at a time, so run the graph from left to right
+- **Reusing a reconstruction**: a **Load COLMAP** node can stand in for COLMAP Reconstruct when you already have a sparse model on disk
+- **Taking the model elsewhere**: **Export COLMAP** writes the aligned model to any folder
+
+---
+
+## Running Blender from the Command Line
+
+Starting Blender from a terminal shows Python errors and addon logging that the Blender window hides, which helps when something goes wrong.
 
 **macOS:**
 ```bash
@@ -221,116 +270,6 @@ blender
 ```cmd
 "C:\Program Files\Blender Foundation\Blender 5.0\blender.exe"
 ```
-
-### Benefits of CLI Usage
-
-- **COLMAP Output**: See detailed reconstruction progress, feature detection statistics, and any error messages
-- **Brush Training**: Monitor training iterations, loss values, and performance metrics in real-time
-- **Debug Information**: View Python error traces and addon-specific logging
-- **Process Monitoring**: Track subprocess execution and completion status
-
-When running operations like "Run COLMAP" or "Run Brush Training", the detailed output will appear in the terminal where you launched Blender, making it much easier to troubleshoot issues or monitor progress.
-
----
-
-## Multi-Instance Workflow Example
-
-This example demonstrates the power of SkySplat's multi-instance workflow, allowing you to manage multiple drone videos in the same .blend file without any file collisions.
-
-### 1. Accessing the Toolkit
-- Open the sidebar in the 3D View (press N)
-- Select the "SkySplat" tab
-
-### 2. Setting Up Multiple Video Instances
-- Click the **"+"** button in the Video Instances section to add a new video instance
-- Repeat for each video you want to process (e.g., Video_1, Video_2)
-- Select the active instance you want to work with
-- Each instance maintains independent settings and file paths
-
-<img src="images/video_panel_multi_instance.png" width="400" alt="Multiple Video Instances">
-
-### 3. Loading Videos and Extracting Frames
-For each video instance:
-- You can download the example video used in this walkthrough at [windsor_silo](https://skysplat.net/DJI_20250731122012_0009_D_windsor_silo_new_small.mp4) (right click and save as)
-- Select your video file in the "Video File" field
-- SRT metadata files are detected automatically
-- Click "Load Video and SRT" to import into the Video Sequencer
-- Set frame range and step value (SkySplat auto-calculates optimal frame step)
-- Click "Extract Frames" - output folders are automatically organized by video name
-- **No file collisions**: Each video instance has its own output folder
-
-### 4. Multi-Instance COLMAP Processing
-Switch to the COLMAP panel:
-- Click **"+"** to add COLMAP instances for each video
-- Each COLMAP instance links to a video instance
-- Click the chain link icon to auto-populate paths from video instances
-- Configure COLMAP settings (camera model, matching type, GPU usage)
-- Click "Run COLMAP" for each instance
-- **No file conflicts** between different COLMAP instances
-
-<img src="images/colmap_panel_settings_and_processing.png" width="400" alt="COLMAP Multi-Instance">
-
-### 5. Transform Multiple COLMAP Models
-For each COLMAP instance:
-- Click "Load COLMAP Model" to import the reconstruction
-- Each model loads into its own collection (e.g., COLMAP_Video1, COLMAP_Video2)
-- Transform the "COLMAP_Root" object for each model independently
-- Scale, rotate, and translate to align with your coordinate system
-- Use reference images or models for proper scaling
-- Click "Export Transformed Model" when satisfied
-- **All models coexist in Blender** without interfering with each other
-
-<img src="images/colmap_panel_transformation_and_dataset.png" width="400" alt="COLMAP Transformation">
-
-### 6. Create Animated Cameras
-For each loaded COLMAP model:
-- Click **"Create Camera Animation"** in the Camera Animation section
-- SkySplat automatically:
-  - Parses frame numbers from COLMAP camera names
-  - Creates an animated camera (AnimatedCamera_InstanceName)
-  - Sets camera resolution from COLMAP data
-  - Creates keyframes at each frame with smooth quaternion interpolation
-  - Sets the camera as active
-- **Multiple animated cameras** can coexist, one per COLMAP instance
-- Preview your reconstruction path with smooth motion
-
-<img src="images/animated_camera_perspective.gif" width="500" alt="Animated Camera from COLMAP">
-
-### 7. Multi-Instance Brush Training
-Switch to the Gaussian Splatting (Brush) panel:
-- Click "Prepare Brush Dataset" for each COLMAP instance
-- This creates properly structured datasets (e.g., brush_dataset_1, brush_dataset_2)
-- Click **"+"** to add Splat instances
-- Each splat instance automatically links to its prepared dataset
-- Configure training parameters independently per instance
-- Click "Run Brush Training" for each splat
-- **No file conflicts** between different training instances
-- Monitor each training session separately
-
-<img src="images/brush_panel_instances.png" width="400" alt="Brush Multi-Instance">
-
-### 8. Loading 3D Gaussian Splats
-There is already a rich Blender addon ecosystem for loading 3D gaussian splats into Blender. I recommend [KIRI Innovation's 3DGS Render Addon](https://github.com/Kiri-Innovation/3dgs-render-blender-addon).
-- Load each .ply file from the export paths
-- **Multiple splats coexist** in Blender's scene
-- Each splat aligns with its transformed COLMAP model
-- Create renders and animations with multiple splats
-
-<img src="images/3dgs_model_loaded_1.png" width="600" alt="3DGS Model Loaded">
-<img src="images/3dgs_model_loaded_5.png" width="600" alt="3DGS Model in Scene">
-
-## Benefits of Multi-Instance Workflow
-
-✅ **Manage multiple videos in one .blend file** - process different scenes without file conflicts
-✅ **No file collisions** - automatic path management per instance
-✅ **Independent settings** - different camera models, frame steps, training parameters
-✅ **Organized projects** - each instance maintains its own folder structure
-✅ **Streamlined workflow** - all models coexist in Blender without interfering
-✅ **Scene management** - switch between different video projects easily
-
-## Single-Instance Workflow
-
-Of course, you can still use SkySplat for single video workflows! The multi-instance system is optional - simply use one instance per panel for a streamlined single-video experience, just like previous versions.
 
 ## Contributing
 
@@ -352,12 +291,22 @@ None of the code from [Gaussian Splatting](https://github.com/graphdeco-inria/ga
 
 ## Version History
 
-**Version 0.4.0** (Current)
+**Version 0.5.0** (Current)
+- ✅ **Node editor** for the full pipeline, with background runs, live logs, and a Stop button
+- ✅ **Multiple videos in one COLMAP model and splat**, each with its own camera model
+- ✅ **Stills with video**, including one camera model per photo
+- ✅ **Transform COLMAP** with a viewport preview, **Load COLMAP**, and **Export COLMAP** nodes
+- ✅ **One animated camera per source**
+- ✅ Sidebar workflow marked as legacy
+
+**Version 0.4.2**
+- ✅ Image sequence support in the sidebar
+- ✅ Fix for "Qt platform plugin not found" when running COLMAP on Windows
+
+**Version 0.4.0**
 - ✅ **Multi-instance support** for Video, COLMAP, and Brush panels
 - ✅ **Animated camera creation** from COLMAP cameras with smooth quaternion interpolation
 - ✅ **Blender 5.0 compatibility** (also works with Blender 4.0+)
-- ✅ **No file collisions** - independent path management per instance
-- ✅ **Organized workflow** - manage multiple projects in one .blend file
 
 **Version 0.3.0**
 - ✅ Packaged Brush app binaries with the addon
@@ -365,10 +314,10 @@ None of the code from [Gaussian Splatting](https://github.com/graphdeco-inria/ga
 
 ## Future Work
 
-1. Integration of SRT metadata for improved COLMAP initialization
-2. Batch processing UI enhancements
-3. Direct integration with more 3D Gaussian Splatting viewers
-4. Enhanced multi-instance monitoring and progress tracking
+1. Combining separately reconstructed COLMAP models
+2. Capturing Brush training progress in the node log
+3. Per-camera frame shape for mixed landscape and portrait sources
+4. Integration of SRT metadata for improved COLMAP initialization
 
 <img src="images/pumproom_brush_50000.png" width="600" alt="Pumproom Brush Training Result">
 
@@ -388,6 +337,29 @@ Happy Splatting!🎨
 Kyjohnso
 
 <img src="images/lighthouse_rendered1.png" width="600" alt="Lighthouse Render">
+
+---
+
+## Legacy: Sidebar (N-menu) Workflow
+
+The original panel-based workflow is still included but will be deprecated in a future release. New projects should use the node editor above. The sidebar handles one video per reconstruction; it cannot merge several videos into one model.
+
+Open the sidebar in the 3D View (press N) and select the **SkySplat** tab.
+
+1. **Media Loader panel**: click **+** to add a media instance, choose a video file or the first frame of an image sequence, and click **Load Video/Images**. Set the frame range and step, then click **Process Frames**.
+2. **COLMAP panel**: an instance is created for each loaded video with its paths filled in. Choose the camera model and matching type and click **Run COLMAP**.
+3. **Transform**: click **Load COLMAP Model**, move, rotate, and scale the `COLMAP_Root` object, then click **Export Transformed Model**.
+4. **Camera animation** (optional): click **Create Camera Animation** to get a keyframed camera that follows the COLMAP poses.
+5. **Gaussian Splatting (Brush) panel**: click **Prepare Brush Dataset**, add a splat instance, set the training parameters, and click **Run Brush Training**.
+6. Import the resulting `.ply` with a splat addon.
+
+Each panel supports multiple independent instances, so several videos can be processed side by side in one `.blend` without file collisions. An example drone video for this workflow is available at [windsor_silo](https://skysplat.net/DJI_20250731122012_0009_D_windsor_silo_new_small.mp4).
+
+<img src="images/colmap_panel_settings_and_processing.png" width="400" alt="Legacy COLMAP sidebar panel">
+
+<img src="images/animated_camera_perspective.gif" width="500" alt="Animated camera from COLMAP">
+
+More detail on the multi-instance panels is in [docs/MULTI_INSTANCE_WORKFLOW.md](docs/MULTI_INSTANCE_WORKFLOW.md).
 
 ---
 
