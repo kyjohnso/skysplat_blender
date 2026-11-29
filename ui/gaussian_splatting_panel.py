@@ -9,7 +9,7 @@ from bpy.props import StringProperty, IntProperty, FloatProperty, BoolProperty, 
 from ..config import BUNDLED_BINARY_NAMES, get_bundled_binaries_directory, get_default_brush_path
 
 # Version for UI display
-PANEL_VERSION = "0.5.0"
+PANEL_VERSION = "0.5.1"
 
 def update_export_path_from_source(self, context):
     """Auto-update export path when source path changes"""

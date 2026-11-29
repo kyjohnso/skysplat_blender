@@ -291,7 +291,10 @@ None of the code from [Gaussian Splatting](https://github.com/graphdeco-inria/ga
 
 ## Version History
 
-**Version 0.5.0** (Current)
+**Version 0.5.1** (Current)
+- ✅ Fixed Brush training aborting before the first step when Blender is started from its Start menu or desktop shortcut on Windows (#65)
+
+**Version 0.5.0**
 - ✅ **Node editor** for the full pipeline, with background runs, live logs, and a Stop button
 - ✅ **Multiple videos in one COLMAP model and splat**, each with its own camera model
 - ✅ **Stills with video**, including one camera model per photo
