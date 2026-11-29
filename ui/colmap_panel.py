@@ -31,7 +31,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(level
 logger = logging.getLogger('SkySplat')
 
 # Panel version constant
-PANEL_VERSION = "0.4.1.graph"  # phase-1 services-extraction (issue #51 branch)
+PANEL_VERSION = "0.5.0"
 
 class ColmapInstance(bpy.types.PropertyGroup):
     """Individual COLMAP instance with its own settings"""
