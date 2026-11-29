@@ -561,14 +561,17 @@ class SKY_SPLAT_OT_run_brush_training(Operator):
     
     def run_training(self, command, splat_instance):
         """Run the training process"""
+        from ..services.brush import brush_cache_dir
         try:
-            # Run the command
+            # Run the command. cwd pins where Brush (cubecl) writes its
+            # autotune cache; see services.brush.brush_cache_dir.
             self._process = subprocess.Popen(
                 command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 universal_newlines=True,
-                bufsize=1
+                bufsize=1,
+                cwd=str(brush_cache_dir()),
             )
             
             # Read output line by line

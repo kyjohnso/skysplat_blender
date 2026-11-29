@@ -164,3 +164,16 @@ class TestRunTraining:
         # First positional arg of Popen is the command list
         cmd = p.call_args.args[0]
         assert cmd[0] == "brush"
+
+    def test_runs_in_shared_brush_cache_dir(self, tmp_path):
+        # Brush (cubecl) writes its autotune cache to <cwd>/target. Blender's
+        # own cwd is its launch folder (Program Files on Windows), so the
+        # launcher must pin cwd to a writable per-user folder.
+        params = BrushParams(executable="brush", source_path="/d")
+        fake_popen = MagicMock(spec=subprocess.Popen)
+        with patch("services.brush.Path.home", return_value=tmp_path), \
+                patch("services.brush.subprocess.Popen", return_value=fake_popen) as p:
+            run_training(params, tmp_path / "run" / "log")
+        expected = tmp_path / "skysplat_workspace" / "brush_cache"
+        assert p.call_args.kwargs["cwd"] == str(expected)
+        assert expected.is_dir()
