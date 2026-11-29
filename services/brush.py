@@ -195,6 +195,26 @@ def build_command(params: BrushParams) -> list:
     return cmd
 
 
+def brush_cache_dir() -> Path:
+    """Working directory for Brush runs: ~/skysplat_workspace/brush_cache/.
+
+    Brush's GPU backend (cubecl) persists kernel autotune results under
+    `<cwd>/target/autotune/`: it walks up from the process's working
+    directory looking for a Cargo.toml and, finding none, creates
+    `target/` right where it is. Without an explicit cwd Brush inherits
+    Blender's, which for a Start-menu launch on Windows is the Program
+    Files install folder. The mkdir fails there, cubecl panics on the
+    cache file create, and training aborts before the first step.
+
+    A fixed per-user folder makes the cache writable regardless of how
+    Blender was started, and keeps it across runs so later trainings
+    skip the autotune benchmarks.
+    """
+    cache_dir = Path.home() / "skysplat_workspace" / "brush_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir
+
+
 def run_training(
     params: BrushParams,
     log_path: Path,
@@ -220,4 +240,5 @@ def run_training(
         stderr=subprocess.STDOUT,
         bufsize=1,
         universal_newlines=True,
+        cwd=str(brush_cache_dir()),
     )
