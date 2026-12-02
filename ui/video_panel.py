@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import shutil
 
-PANEL_VERSION = "0.5.1"
+PANEL_VERSION = "0.5.2"
 
 def get_all_sequences(seq_editor):
     """Get all sequences from the sequence editor (compatible with Blender 4.5 and 5.0)"""
