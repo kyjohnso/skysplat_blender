@@ -1,6 +1,8 @@
-# SkySplat 0.5.2
+# SkySplat 0.5.3
 
 Blender 5.3 can display Gaussian splats on its own, and SkySplat now uses that. Train a splat and load it into the scene without a third-party splat addon. This release also fixes the first node in a new tree appearing as a speck.
+
+There is no 0.5.2. This release is numbered after Blender 5.3, the version that added native splats. SkySplat's version numbers don't follow Blender's in general.
 
 ## New
 
@@ -32,4 +34,4 @@ Unchanged from 0.5.1:
 
 Blender 5.3 is needed for Load Splat. The rest of SkySplat works on Blender 5.0 or newer, and Blender 4.x should also work.
 
-**Full changelog:** https://github.com/kyjohnso/skysplat_blender/compare/v0.5.1...v0.5.2
+**Full changelog:** https://github.com/kyjohnso/skysplat_blender/compare/v0.5.1...v0.5.3

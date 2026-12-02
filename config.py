@@ -10,7 +10,7 @@ import subprocess
 
 # Addon metadata
 ADDON_NAME = "SkySplat: 3DGS Blender Toolkit"
-ADDON_VERSION = "0.5.2"
+ADDON_VERSION = "0.5.3"
 ADDON_AUTHOR = "Kyle Johnson"
 ADDON_DESCRIPTION = "Workflow tools for 3D Gaussian Splatting using Blender, COLMAP, and Brush"
 
@@ -42,9 +42,9 @@ BUNDLED_BINARY_NAMES = {
 
 # Panel versions (for UI display)
 PANEL_VERSIONS = {
-    "video": "0.5.2",
-    "colmap": "0.5.2",
-    "gaussian_splatting": "0.5.2"
+    "video": "0.5.3",
+    "colmap": "0.5.3",
+    "gaussian_splatting": "0.5.3"
 }
 
 def get_addon_directory():

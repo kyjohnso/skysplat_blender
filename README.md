@@ -293,7 +293,7 @@ None of the code from [Gaussian Splatting](https://github.com/graphdeco-inria/ga
 
 ## Version History
 
-**Version 0.5.2** (Current)
+**Version 0.5.3** (Current)
 - ✅ **Load Splat** node imports a trained splat as a native Gaussian splat on Blender 5.3+ (#68)
 - ✅ Fixed the first node in a new SkySplat tree appearing tiny and far from the cursor
 
