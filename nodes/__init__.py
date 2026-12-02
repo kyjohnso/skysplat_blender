@@ -15,7 +15,7 @@ from . import (
     merge_frames_node,
     colmap_node, load_colmap_node, transform_colmap_node, export_colmap_node,
     colmap_cameras_node,
-    brush_dataset_node, brush_train_node, splat_output_node,
+    brush_dataset_node, brush_train_node, splat_output_node, load_splat_node,
     link_drag_search,
 )
 
@@ -25,7 +25,7 @@ _modules = (
     merge_frames_node,
     colmap_node, load_colmap_node, transform_colmap_node, export_colmap_node,
     colmap_cameras_node,
-    brush_dataset_node, brush_train_node, splat_output_node,
+    brush_dataset_node, brush_train_node, splat_output_node, load_splat_node,
     link_drag_search,
 )
 

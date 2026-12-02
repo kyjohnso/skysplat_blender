@@ -2,10 +2,9 @@
 lists the generated .ply files on the node, each with a click-to-copy button.
 
 Intended as a hand-off point: copy a splat's absolute path and paste it into
-BlendSplat's `splat.import` Path socket (or any other importer)."""
+any other importer. On Blender 5.3+, Load Splat imports it directly."""
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 try:
@@ -13,12 +12,6 @@ try:
     HAS_BPY = True
 except ImportError:
     HAS_BPY = False
-
-
-def _iter_key(p: str):
-    """Sort key so export_5000.ply < export_30000.ply (numeric, not lexical)."""
-    m = re.search(r"(\d+)", Path(p).stem)
-    return (int(m.group(1)) if m else -1, Path(p).name)
 
 
 if HAS_BPY:
@@ -78,14 +71,13 @@ if HAS_BPY:
             if not ply_path:
                 raise RuntimeError("Upstream Splat lineage has no ply_path")
 
-            target = Path(ply_path)
-            if not target.exists():
-                raise RuntimeError(f"Splat path does not exist: {target}")
+            from ..services.splat import list_splat_files
 
-            if target.is_file() and target.suffix.lower() == ".ply":
-                files = [str(target)]
-            else:
-                files = sorted((str(p) for p in target.glob("*.ply")), key=_iter_key)
+            target = Path(ply_path)
+            try:
+                files = list_splat_files(target)
+            except FileNotFoundError as exc:
+                raise RuntimeError(str(exc)) from exc
             if not files:
                 raise RuntimeError(f"No .ply files found in {target}")
 

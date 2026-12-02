@@ -42,6 +42,7 @@ Add nodes with **Shift+A → SkySplat** in the SkySplat node editor.
 | **Brush Dataset** | Lays out the model and images the way Brush expects. |
 | **Brush Train** | Trains the Gaussian splat with Brush. |
 | **Splat Output** | Lists the exported `.ply` files with a copy-path button for each. |
+| **Load Splat** | Imports a splat into the scene using Blender's native Gaussian splat support (Blender 5.3+). |
 
 ## Requirements
 
@@ -230,8 +231,9 @@ Blender uses one render resolution for the whole scene, so when sources have dif
 Brush only prints its progress to a terminal, so the Brush Train log is currently empty. Use the viewer to follow training.
 
 ### 9. Load and clean up the splat
-- Connect Brush Train to **Splat Output**. It lists the exported `.ply` files, each with a button that copies its path
-- Import the `.ply` with a splat addon such as [KIRI Innovation's 3DGS Render Addon](https://github.com/Kiri-Innovation/3dgs-render-blender-addon). Because the model was aligned before training, the splat is in the same coordinates as the aligned point cloud
+- **Blender 5.3+**: connect Brush Train to **Load Splat** and click Run. It imports the latest iteration as a native Gaussian splat. After a run it lists every iteration; choose one and Run again to swap it in. The new splat replaces the old one and keeps its position and collection. Edits you made to the old splat, such as deleted floaters, are lost
+- **Older Blender**: connect Brush Train to **Splat Output**. It lists the exported `.ply` files, each with a button that copies its path. Import the `.ply` with a splat addon such as [KIRI Innovation's 3DGS Render Addon](https://github.com/Kiri-Innovation/3dgs-render-blender-addon)
+- Because the model was aligned before training, the splat is in the same coordinates as the aligned point cloud and the COLMAP Cameras
 - A raw splat usually includes the surroundings and stray "floaters". In Edit Mode, select the points you don't want and delete them
 
 <img src="images/indycar_splat_raw.jpg" width="700" alt="Raw splat including the surrounding museum and floaters">
@@ -291,7 +293,11 @@ None of the code from [Gaussian Splatting](https://github.com/graphdeco-inria/ga
 
 ## Version History
 
-**Version 0.5.1** (Current)
+**Version 0.5.3** (Current)
+- ✅ **Load Splat** node imports a trained splat as a native Gaussian splat on Blender 5.3+ (#68)
+- ✅ Fixed the first node in a new SkySplat tree appearing tiny and far from the cursor
+
+**Version 0.5.1**
 - ✅ Fixed Brush training aborting before the first step when Blender is started from its Start menu or desktop shortcut on Windows (#65)
 
 **Version 0.5.0**
