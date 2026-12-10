@@ -51,6 +51,7 @@ if _BPY_AVAILABLE:
         SKY_SPLAT_OT_remove_splat_instance,
         SKY_SPLAT_OT_run_brush_training,
         SKY_SPLAT_OT_sync_brush_with_colmap,
+        _clear_stale_training_flags,
     )
 
     from . import nodes as nodes_pkg
@@ -92,10 +93,14 @@ if _BPY_AVAILABLE:
         bpy.types.Scene.skysplat_props = bpy.props.PointerProperty(type=SkySplatProperties)
         bpy.types.Scene.skysplat_colmap_props = bpy.props.PointerProperty(type=SKY_SPLAT_ColmapProperties)
         bpy.types.Scene.skysplat_brush_props = bpy.props.PointerProperty(type=SkySplatBrushProperties)
+        if _clear_stale_training_flags not in bpy.app.handlers.load_post:
+            bpy.app.handlers.load_post.append(_clear_stale_training_flags)
         nodes_pkg.register()
 
     def unregister():
         nodes_pkg.unregister()
+        if _clear_stale_training_flags in bpy.app.handlers.load_post:
+            bpy.app.handlers.load_post.remove(_clear_stale_training_flags)
         for cls in reversed(classes):
             bpy.utils.unregister_class(cls)
         del bpy.types.Scene.skysplat_props

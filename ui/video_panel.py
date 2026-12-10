@@ -586,9 +586,6 @@ class SKY_SPLAT_OT_extract_frames(bpy.types.Operator):
             if hasattr(context.scene, 'skysplat_colmap_props'):
                 context.scene.skysplat_colmap_props.update_from_video_panel(context)
 
-            # Open the output folder
-            bpy.ops.wm.path_open(filepath=output_folder)
-
             return {'FINISHED'}
 
         if not video_instance.output_folder:
@@ -613,7 +610,6 @@ class SKY_SPLAT_OT_extract_frames(bpy.types.Operator):
                 step=video_instance.frame_step,
             )
             video_instance.frames_extracted = True
-            bpy.ops.wm.path_open(filepath=output_folder)
             self.report({'INFO'}, f"Successfully extracted {count} frames to {output_folder}")
             if hasattr(context.scene, 'skysplat_colmap_props'):
                 context.scene.skysplat_colmap_props.update_from_video_panel(context)

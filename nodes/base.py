@@ -695,11 +695,30 @@ if HAS_BPY:
         SKYSPLAT_NODE_OT_open_workspace,
     )
 
+    @bpy.app.handlers.persistent
+    def _clear_stale_running_status(_dummy=None):
+        """Mark nodes saved mid-run as dirty after a file loads (#62).
+
+        The job and its subprocess belong to the Blender session that
+        started them, so a "running" status read back from a .blend is
+        always stale: nothing is running and Stop would have no job.
+        """
+        for tree in bpy.data.node_groups:
+            if tree.bl_idname != "SkySplatNodeTree":
+                continue
+            for node in tree.nodes:
+                if getattr(node, "status", None) == "running":
+                    node.status = "dirty"
+
     def register():
         for cls in classes:
             bpy.utils.register_class(cls)
+        if _clear_stale_running_status not in bpy.app.handlers.load_post:
+            bpy.app.handlers.load_post.append(_clear_stale_running_status)
 
     def unregister():
+        if _clear_stale_running_status in bpy.app.handlers.load_post:
+            bpy.app.handlers.load_post.remove(_clear_stale_running_status)
         for cls in reversed(classes):
             bpy.utils.unregister_class(cls)
 
