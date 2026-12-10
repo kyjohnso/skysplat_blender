@@ -11,7 +11,7 @@ import shutil
 import os
 import platform
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -35,6 +35,7 @@ except ImportError:
     )
 
 from .errors import ColmapError
+from .executables import require_executable
 
 
 @dataclass
@@ -123,6 +124,9 @@ class FramesSource:
 class ColmapParams:
     mode: Literal["joint", "merge_after"] = "joint"
     matching: Literal["sequential", "exhaustive"] = "exhaustive"
+    # "global" runs COLMAP's integrated GLOMAP (`colmap global_mapper`),
+    # which needs COLMAP 4.0+. "incremental" is the classic `mapper`.
+    mapper: Literal["incremental", "global"] = "incremental"
     use_gpu: bool = True
     colmap_executable: str = "colmap"
 
@@ -148,10 +152,18 @@ def get_colmap_version_and_options(colmap_path: str) -> dict:
         feature_gpu_option  – e.g. 'FeatureExtraction.use_gpu' or 'SiftExtraction.use_gpu'
         matching_gpu_option – e.g. 'FeatureMatching.use_gpu' or 'SiftMatching.use_gpu'
         version             – version string from colmap help, or 'unknown'
+        has_global_mapper   – True if `colmap help` lists `global_mapper`
+                              (COLMAP 4.0+, the integrated GLOMAP pipeline)
     """
     global _colmap_options_cache
 
-    cache_key = colmap_path or "colmap"
+    # Key on the file's mtime too, so upgrading COLMAP in place (e.g. to
+    # 4.x for the global mapper) is noticed without restarting Blender.
+    try:
+        mtime = os.path.getmtime(colmap_path) if colmap_path else None
+    except OSError:
+        mtime = None
+    cache_key = (colmap_path or "colmap", mtime)
     if cache_key in _colmap_options_cache:
         return _colmap_options_cache[cache_key]
 
@@ -178,6 +190,7 @@ def get_colmap_version_and_options(colmap_path: str) -> dict:
         m = re.search(r'COLMAP\s+([\d.]+\S*)', help_output)
         if m:
             version_string = m.group(1)
+    has_global_mapper = _lists_command(help_output, "global_mapper")
 
     feature_help = _get_help_output(f"{colmap_command} feature_extractor --help")
     if feature_help:
@@ -205,6 +218,7 @@ def get_colmap_version_and_options(colmap_path: str) -> dict:
         'feature_gpu_option': feature_gpu_option,
         'matching_gpu_option': matching_gpu_option,
         'version': version_string,
+        'has_global_mapper': has_global_mapper,
     }
     logger.info(
         f"Detected COLMAP {version_string}: "
@@ -213,6 +227,15 @@ def get_colmap_version_and_options(colmap_path: str) -> dict:
     )
     _colmap_options_cache[cache_key] = options
     return options
+
+
+def _lists_command(help_output: str, command: str) -> bool:
+    """True if `colmap help` output lists `command` as an available command.
+
+    The help text prints each command on its own line, indented, so match
+    the whole line; a substring test would also hit usage examples.
+    """
+    return bool(re.search(rf"^\s*{re.escape(command)}\s*$", help_output or "", re.M))
 
 
 # ---------------------------------------------------------------------------
@@ -254,6 +277,21 @@ def run_reconstruction(
     source = sources[0]
     image_path = Path(source.path)
 
+    params = replace(params, colmap_executable=require_executable(
+        params.colmap_executable, "COLMAP", ColmapError,
+        hint="Set the COLMAP path on the COLMAP Reconstruct node or in the COLMAP panel.",
+    ))
+
+    # Detect which GPU flag names / mappers this COLMAP build has. Done
+    # before any work so a missing global mapper fails fast.
+    colmap_opts = get_colmap_version_and_options(params.colmap_executable)
+    if params.mapper == "global" and not colmap_opts.get("has_global_mapper"):
+        raise ColmapError(
+            "The global mapper (GLOMAP) needs COLMAP 4.0 or newer, but "
+            f"{params.colmap_executable} is COLMAP {colmap_opts.get('version', 'unknown')}. "
+            "Update COLMAP or switch the mapper back to Incremental."
+        )
+
     # Heterogeneous capture: if the image dir is organized into image-bearing
     # subfolders (e.g. from a Merge Frames node, one folder per video), give
     # COLMAP one camera per folder so each video solves its own intrinsics.
@@ -289,8 +327,6 @@ def run_reconstruction(
     camera_model = _camera_model_arg(source.camera_model)
     use_gpu_val = "1" if params.use_gpu else "0"
 
-    # Detect which GPU flag names this COLMAP build uses.
-    colmap_opts = get_colmap_version_and_options(params.colmap_executable)
     feature_gpu_flag = colmap_opts['feature_gpu_option']
     matching_gpu_flag = colmap_opts['matching_gpu_option']
 
@@ -318,15 +354,30 @@ def run_reconstruction(
             register_proc=register_proc,
         )
 
-        # 3. Bundle adjustment (mapper)
-        _run_colmap_step(
-            log, params.colmap_executable, "mapper",
-            "--database_path", str(db),
-            "--image_path", str(image_path),
-            "--output_path", str(sparse),
-            "--Mapper.ba_global_function_tolerance=0.000001",
-            register_proc=register_proc,
-        )
+        # 3. Mapping
+        if params.mapper == "global":
+            # global_mapper writes the model straight into --output_path
+            # (which must already exist), not into numbered subfolders
+            # like `mapper` does, so point it at sparse/0 directly.
+            global_out = sparse / "0"
+            global_out.mkdir(parents=True, exist_ok=True)
+            _run_colmap_step(
+                log, params.colmap_executable, "global_mapper",
+                "--database_path", str(db),
+                "--image_path", str(image_path),
+                "--output_path", str(global_out),
+                register_proc=register_proc,
+            )
+            _flatten_global_output(global_out)
+        else:
+            _run_colmap_step(
+                log, params.colmap_executable, "mapper",
+                "--database_path", str(db),
+                "--image_path", str(image_path),
+                "--output_path", str(sparse),
+                "--Mapper.ba_global_function_tolerance=0.000001",
+                register_proc=register_proc,
+            )
 
         # 4. Image undistorter
         _run_colmap_step(
@@ -416,6 +467,33 @@ def _run_colmap_step(log_file, executable: str, subcommand: str, *args: str, reg
             f"colmap {subcommand} failed with code {returncode}. "
             f"See log: {log_file.name}"
         )
+
+
+def _has_model_files(d: Path) -> bool:
+    return any((d / f"cameras{ext}").exists() for ext in (".bin", ".txt"))
+
+
+def _flatten_global_output(model_dir: Path) -> None:
+    """Make sure global_mapper's model sits directly in model_dir.
+
+    COLMAP 4.x writes a single model straight into --output_path. If a
+    build writes numbered component folders instead (0/, 1/, ...), keep
+    component 0 (COLMAP orders components largest first) and move its
+    files up so the undistorter finds the usual sparse/0 layout.
+    """
+    if _has_model_files(model_dir):
+        return
+    first = model_dir / "0"
+    if not (first.is_dir() and _has_model_files(first)):
+        raise ColmapError(
+            f"global_mapper finished but wrote no model to {model_dir}. "
+            "Too few images may have matched; check the log."
+        )
+    for f in first.iterdir():
+        shutil.move(str(f), str(model_dir / f.name))
+    for d in model_dir.iterdir():
+        if d.is_dir() and d.name.isdigit():
+            shutil.rmtree(d)
 
 
 def _camera_model_arg(spec: CameraModelSpec) -> str:

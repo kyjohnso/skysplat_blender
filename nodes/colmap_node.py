@@ -38,6 +38,16 @@ if HAS_BPY:
             ],
             default="exhaustive",
         )
+        mapper: EnumProperty(
+            name="Mapper",
+            items=[
+                ("incremental", "Incremental", "COLMAP's classic incremental mapper"),
+                ("global", "Global (GLOMAP)",
+                 "COLMAP's global mapper (GLOMAP). Often much faster on large image "
+                 "sets. Needs COLMAP 4.0 or newer"),
+            ],
+            default="incremental",
+        )
         use_gpu: BoolProperty(name="Use GPU", default=True)
         colmap_executable: StringProperty(
             name="COLMAP", default=get_default_colmap_path(), subtype="FILE_PATH",
@@ -53,17 +63,24 @@ if HAS_BPY:
             self.draw_status(layout)
             layout.prop(self, "camera_model")
             layout.prop(self, "matching_type")
+            layout.prop(self, "mapper")
             layout.prop(self, "use_gpu")
             layout.prop(self, "colmap_executable", text="")
             self.draw_run_row(layout)
 
         def params_dict(self) -> dict:
-            return {
+            params = {
                 "camera_model": self.camera_model,
                 "matching_type": self.matching_type,
                 "use_gpu": self.use_gpu,
                 "colmap_executable": self.colmap_executable,
             }
+            # Only add the key when it's not the default, so nodes saved
+            # before the mapper option existed keep their hash and don't
+            # all turn dirty on upgrade.
+            if self.mapper != "incremental":
+                params["mapper"] = self.mapper
+            return params
 
         def build_job(self, context):
             from ..services.colmap import (
@@ -87,6 +104,7 @@ if HAS_BPY:
             params = ColmapParams(
                 mode="joint",
                 matching=self.matching_type,
+                mapper=self.mapper,
                 use_gpu=self.use_gpu,
                 colmap_executable=self.colmap_executable or "colmap",
             )

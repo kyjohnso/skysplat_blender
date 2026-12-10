@@ -46,6 +46,13 @@ from services.colmap import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _colmap_exe_always_found(monkeypatch):
+    # run_reconstruction checks the executable before doing anything;
+    # these tests mock the subprocess layer, so COLMAP needn't be installed.
+    monkeypatch.setattr("services.colmap.require_executable", lambda path, *a, **kw: path)
+
+
 class TestRunReconstruction:
     def _fake_run(self, returncode=0):
         # Used for the get_colmap_version_and_options help probe (subprocess.run).
@@ -229,3 +236,157 @@ class TestColmapEnv:
         from services import colmap
         with patch("services.colmap.platform.system", return_value="Windows"):
             assert colmap._colmap_env("colmap") is None
+
+
+# ---------------------------------------------------------------------------
+# Global mapper (GLOMAP, `colmap global_mapper`, COLMAP 4.0+) — #35
+# ---------------------------------------------------------------------------
+
+from services import colmap as colmap_mod
+
+_HELP_4X = """COLMAP 4.2.1 -- Structure-from-Motion and Multi-View Stereo
+
+Usage:
+  colmap [command] [options]
+
+Example usage:
+  colmap mapper --image_path IMAGES --database_path DATABASE --output_path MODEL
+
+Available commands:
+  help
+  feature_extractor
+  global_mapper
+  mapper
+"""
+
+_HELP_313 = _HELP_4X.replace("COLMAP 4.2.1", "COLMAP 3.13.0").replace("  global_mapper\n", "")
+
+
+class TestListsCommand:
+    def test_finds_global_mapper_in_4x_help(self):
+        assert colmap_mod._lists_command(_HELP_4X, "global_mapper")
+
+    def test_absent_in_313_help(self):
+        assert not colmap_mod._lists_command(_HELP_313, "global_mapper")
+
+    def test_ignores_usage_example_lines(self):
+        # "mapper" appears inside the example line; only the listing counts.
+        assert not colmap_mod._lists_command("  colmap mapper --image_path X\n", "mapper")
+
+    def test_empty_output(self):
+        assert not colmap_mod._lists_command("", "global_mapper")
+
+
+class TestGlobalMapper:
+    def _frames(self, tmp_path):
+        frames = tmp_path / "frames"
+        frames.mkdir()
+        for i in range(3):
+            (frames / f"f{i}.png").write_bytes(b"")
+        return [FramesSource(path=frames, source_id="v", camera_model=Auto())]
+
+    def _opts(self, has_global):
+        return {
+            "feature_gpu_option": "FeatureExtraction.use_gpu",
+            "matching_gpu_option": "FeatureMatching.use_gpu",
+            "version": "4.2.1" if has_global else "3.13.0",
+            "has_global_mapper": has_global,
+        }
+
+    def test_refuses_before_any_step_when_colmap_too_old(self, tmp_path):
+        with patch("services.colmap.get_colmap_version_and_options", return_value=self._opts(False)), \
+             patch("services.colmap._run_colmap_step") as step:
+            with pytest.raises(ColmapError, match="COLMAP 4.0 or newer"):
+                run_reconstruction(
+                    self._frames(tmp_path), tmp_path / "ws",
+                    ColmapParams(mapper="global", use_gpu=False),
+                    log_path=tmp_path / "log",
+                )
+        step.assert_not_called()
+
+    def test_runs_global_mapper_into_sparse_0(self, tmp_path):
+        calls = []
+
+        def fake_step(log, exe, sub, *args, register_proc=None):
+            calls.append((sub, args))
+            if sub == "global_mapper":
+                out = Path(args[args.index("--output_path") + 1])
+                assert out.is_dir(), "global_mapper needs output_path to exist"
+                (out / "cameras.bin").write_bytes(b"")
+
+        with patch("services.colmap.get_colmap_version_and_options", return_value=self._opts(True)), \
+             patch("services.colmap._run_colmap_step", side_effect=fake_step), \
+             patch("services.colmap._read_resulting_model",
+                   return_value=ColmapModel(cameras={}, images={}, points3D={})):
+            run_reconstruction(
+                self._frames(tmp_path), tmp_path / "ws",
+                ColmapParams(mapper="global", use_gpu=False),
+                log_path=tmp_path / "log",
+            )
+
+        subs = [c[0] for c in calls]
+        assert "global_mapper" in subs and "mapper" not in subs
+        gm_args = dict(zip(calls[subs.index("global_mapper")][1][::2],
+                           calls[subs.index("global_mapper")][1][1::2]))
+        sparse0 = tmp_path / "ws" / "distorted" / "sparse" / "0"
+        assert Path(gm_args["--output_path"]) == sparse0
+        undist = dict(zip(calls[subs.index("image_undistorter")][1][::2],
+                          calls[subs.index("image_undistorter")][1][1::2]))
+        assert Path(undist["--input_path"]) == sparse0
+
+    def test_incremental_is_default_and_unchanged(self, tmp_path):
+        calls = []
+        with patch("services.colmap.get_colmap_version_and_options", return_value=self._opts(True)), \
+             patch("services.colmap._run_colmap_step",
+                   side_effect=lambda log, exe, sub, *a, **kw: calls.append(sub)), \
+             patch("services.colmap._read_resulting_model",
+                   return_value=ColmapModel(cameras={}, images={}, points3D={})):
+            run_reconstruction(
+                self._frames(tmp_path), tmp_path / "ws",
+                ColmapParams(use_gpu=False), log_path=tmp_path / "log",
+            )
+        assert "mapper" in calls and "global_mapper" not in calls
+
+
+class TestFlattenGlobalOutput:
+    def test_model_already_flat_is_left_alone(self, tmp_path):
+        (tmp_path / "cameras.bin").write_bytes(b"x")
+        colmap_mod._flatten_global_output(tmp_path)
+        assert (tmp_path / "cameras.bin").exists()
+
+    def test_numbered_components_keep_0_and_move_up(self, tmp_path):
+        for comp in ("0", "1"):
+            (tmp_path / comp).mkdir()
+            for f in ("cameras.bin", "images.bin", "points3D.bin"):
+                (tmp_path / comp / f).write_text(comp)
+        colmap_mod._flatten_global_output(tmp_path)
+        assert (tmp_path / "images.bin").read_text() == "0"
+        assert not (tmp_path / "0").exists() and not (tmp_path / "1").exists()
+
+    def test_no_model_raises(self, tmp_path):
+        with pytest.raises(ColmapError, match="wrote no model"):
+            colmap_mod._flatten_global_output(tmp_path)
+
+
+class TestOptionsCache:
+    def test_reprobes_when_binary_changes(self, tmp_path):
+        exe = tmp_path / "colmap"
+        exe.write_text("")
+        probes = []
+
+        def fake_run(cmd, **kw):
+            probes.append(cmd)
+            r = MagicMock(spec=subprocess.CompletedProcess)
+            r.returncode, r.stdout, r.stderr = 0, _HELP_313, ""
+            return r
+
+        with patch("services.colmap.subprocess.run", side_effect=fake_run):
+            colmap_mod.get_colmap_version_and_options(str(exe))
+            first = len(probes)
+            colmap_mod.get_colmap_version_and_options(str(exe))
+            assert len(probes) == first  # cached
+            import os
+            st = exe.stat()
+            os.utime(exe, (st.st_atime, st.st_mtime + 10))  # "upgraded"
+            colmap_mod.get_colmap_version_and_options(str(exe))
+            assert len(probes) == 2 * first
