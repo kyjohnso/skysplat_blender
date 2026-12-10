@@ -732,6 +732,23 @@ classes = (
     SKY_SPLAT_PT_gaussian_splatting_panel,
 )
 
+@bpy.app.handlers.persistent
+def _clear_stale_training_flags(_dummy=None):
+    """Reset is_training on every splat instance after a file loads (#62).
+
+    is_training is saved in the .blend, but the Brush process and its
+    watcher thread die with the Blender session that started them. A file
+    saved (or autosaved) mid-training would otherwise reopen with the panel
+    stuck on "Training in progress..." and no way to start a new run.
+    """
+    for scene in bpy.data.scenes:
+        props = getattr(scene, "skysplat_brush_props", None)
+        if props is None:
+            continue
+        for splat_instance in props.splat_instances:
+            if splat_instance.is_training:
+                splat_instance.is_training = False
+
 def register():
     for cls in classes:
         bpy.utils.register_class(cls)
