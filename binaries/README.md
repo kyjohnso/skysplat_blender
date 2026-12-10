@@ -7,7 +7,7 @@ This directory contains pre-compiled Brush app binaries for different platforms,
 The following files should be placed in this directory:
 
 - `brush_app_windows.exe` - Windows executable
-- `brush_app_macos` - macOS executable  
+- `brush_app_mac` - macOS executable  
 - `brush_app_linux` - Linux executable
 
 ## Compiling Binaries
@@ -39,7 +39,7 @@ cp target/x86_64-pc-windows-gnu/release/brush_app.exe ../skysplat_blender/binari
 ```bash
 rustup target add x86_64-apple-darwin
 cargo build --release --target x86_64-apple-darwin
-cp target/x86_64-apple-darwin/release/brush_app ../skysplat_blender/binaries/brush_app_macos
+cp target/x86_64-apple-darwin/release/brush_app ../skysplat_blender/binaries/brush_app_mac
 ```
 
 Note: Cross-compilation may require additional setup. It's recommended to compile on native platforms when possible.
@@ -53,11 +53,7 @@ When updating binaries, document the Brush version:
    git describe --tags --abbrev=0
    ```
 
-2. Update the version information in `config.py` if needed:
-   ```python
-   # In config.py, update if there's a version constant
-   BRUSH_VERSION = "v1.x.x"  # Update this
-   ```
+2. Note the Brush version in the release notes for the SkySplat version that ships the new binaries (`docs/release_notes/`). SkySplat doesn't keep a Brush version constant in code.
 
 3. Commit the new binaries with a descriptive message:
    ```bash
@@ -67,10 +63,12 @@ When updating binaries, document the Brush version:
 
 ## File Permissions
 
-Ensure the executables have proper permissions:
+Installing an addon from a zip can drop the execute bit. SkySplat adds it back the first time it launches Brush. If it can't (for example, a read-only install folder), it stops with an error that gives the `chmod` command to run.
+
+Before committing, make sure the executables have proper permissions:
 ```bash
 chmod +x brush_app_linux
-chmod +x brush_app_macos
+chmod +x brush_app_mac
 ```
 
 ## Release Process
@@ -104,4 +102,4 @@ After updating binaries, test the addon on each platform to ensure:
 
 **Path issues:**
 - The bundled binary path is: `<addon_dir>/binaries/brush_app_<platform>`
-- User-compiled fallback path is: `~/projects/brush/target/release/brush_app[.exe]`
+- To use a Brush you built yourself, set its path on the Brush Train node (or in the Gaussian Splatting panel). SkySplat no longer looks in `~/projects/brush/target/release/` automatically

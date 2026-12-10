@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 
 from .errors import BrushError
+from .executables import require_executable
 
 _IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 _SPARSE_BIN_FILES = ("cameras.bin", "images.bin", "points3D.bin")
@@ -230,9 +231,14 @@ def run_training(
     entry point exists for the phase 2 bake walker, which evaluates
     nodes outside a modal-operator context.
     """
+    executable = require_executable(
+        params.executable, "Brush", BrushError,
+        hint="Set the Brush path on the Brush Train node or in the Gaussian Splatting panel.",
+    )
     log_path = Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = build_command(params)
+    cmd[0] = executable
     log = open(log_path, "w")
     return subprocess.Popen(
         cmd,

@@ -191,6 +191,7 @@ A single video does not need Merge Frames: connect Frame Extract straight to COL
 ### 5. Run COLMAP
 - Connect Merge Frames to **COLMAP Reconstruct**
 - Choose the camera model and matching type. Use **Exhaustive** matching for multi-video runs so frames from different videos are matched against each other
+- Choose the mapper. **Incremental** is COLMAP's classic mapper. **Global (GLOMAP)** is COLMAP's global mapper, which is often much faster on large image sets; it needs COLMAP 4.0 or newer, and the node tells you if your COLMAP is too old
 - Click **Run**. COLMAP runs in the background and Blender stays responsive
 - The **log button** next to Run opens a live log in a text editor window, the **folder button** opens the node's output folder, and a **Stop** button appears while the node is running
 

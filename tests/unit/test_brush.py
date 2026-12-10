@@ -155,6 +155,20 @@ class TestBuildCommand:
 
 
 class TestRunTraining:
+    @pytest.fixture(autouse=True)
+    def _brush_exe_always_found(self, monkeypatch):
+        # Popen is mocked here, so the binary needn't exist.
+        monkeypatch.setattr("services.brush.require_executable", lambda path, *a, **kw: path)
+
+    def test_refuses_missing_executable(self, tmp_path, monkeypatch):
+        from services import executables
+        monkeypatch.setattr("services.brush.require_executable", executables.require_executable)
+        params = BrushParams(executable=str(tmp_path / "brush_app"), source_path="/d")
+        with patch("services.brush.subprocess.Popen") as p:
+            with pytest.raises(BrushError, match="not found"):
+                run_training(params, log_path=tmp_path / "log")
+        p.assert_not_called()
+
     def test_returns_popen_handle(self, tmp_path):
         params = BrushParams(executable="brush", source_path="/d")
         fake_popen = MagicMock(spec=subprocess.Popen)

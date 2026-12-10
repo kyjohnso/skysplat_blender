@@ -489,6 +489,15 @@ class SKY_SPLAT_OT_run_brush_training(Operator):
             self.report({'ERROR'}, "Source path does not exist")
             return {'CANCELLED'}
         
+        from ..services.executables import require_executable
+        from ..services.errors import BrushError
+        try:
+            require_executable(props.brush_executable, "Brush", BrushError,
+                               hint="Set the Brush path in this panel.")
+        except BrushError as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
+
         # Create export directory if specified
         if splat_instance.export_path:
             os.makedirs(splat_instance.export_path, exist_ok=True)
